@@ -131,12 +131,12 @@ Rodar(lotes) {
 
 ; Espera o atraso do item, respeitando pausa e cancelamento. false = parar.
 EsperaVez(atraso) {
+    Sleep(atraso)
+    ; Pausa e cancelamento sao conferidos DEPOIS do atraso: uma pausa pedida durante o Sleep vale antes
+    ; de o proximo item emitir "running" (senao a tela voltaria a Rodando com o bot parado).
     while Exemplo.Pausado && !Exemplo.Cancelar
         Sleep(100)
-    if Exemplo.Cancelar
-        return false
-    Sleep(atraso)
-    return true
+    return !Exemplo.Cancelar
 }
 
 Encerra(mensagem, feitos, falhas, total, resultado) {
