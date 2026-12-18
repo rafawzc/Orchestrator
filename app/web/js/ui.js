@@ -28,19 +28,24 @@ export async function attempt(fn, successMessage) {
   }
 }
 
-export function confirmDialog({ title, message, confirmLabel = 'Confirmar', danger = false }) {
+// signal (opcional): ao abortar, o diálogo fecha sozinho e responde false.
+export function confirmDialog({ title, message, confirmLabel = 'Confirmar', cancelLabel = 'Cancelar', danger = false, signal }) {
   return new Promise((resolve) => {
     const dialog = h('dialog', { class: 'dialog', 'aria-labelledby': 'dlg-title' });
+    let done = false;
     const finish = (value) => {
+      if (done) return;
+      done = true;
       dialog.close();
       dialog.remove();
       resolve(value);
     };
+    if (signal) signal.addEventListener('abort', () => finish(false), { once: true });
     dialog.append(
       h('h2', { id: 'dlg-title', text: title }),
       h('p', { text: message }),
       h('div', { class: 'actions end' },
-        h('button', { class: 'btn', type: 'button', text: 'Cancelar', onclick: () => finish(false) }),
+        h('button', { class: 'btn', type: 'button', text: cancelLabel, onclick: () => finish(false) }),
         h('button', { class: `btn ${danger ? 'btn-danger' : 'btn-primary'}`, type: 'button', text: confirmLabel, onclick: () => finish(true) })));
     dialog.addEventListener('cancel', (e) => {
       e.preventDefault();
@@ -50,6 +55,35 @@ export function confirmDialog({ title, message, confirmLabel = 'Confirmar', dang
     dialog.showModal();
     dialog.querySelector('.btn').focus();
   });
+}
+
+let modalCount = 0;
+
+// Janela modal genérica (formulários, editor, resultados). content: Node ou lista de Nodes.
+// Devolve { dialog, close }. onClose roda uma vez, por botão, Esc ou close().
+export function openModal({ title, content, wide = false, onClose }) {
+  const titleId = `modal-title-${++modalCount}`;
+  const dialog = h('dialog', { class: `dialog${wide ? ' dialog-wide' : ''}`, 'aria-labelledby': titleId });
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    if (dialog.open) dialog.close();
+    dialog.remove();
+    if (onClose) onClose();
+  };
+  dialog.append(
+    h('div', { class: 'dialog-head' },
+      h('h2', { id: titleId, text: title }),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Fechar', onclick: close }, icon('close', 16))),
+    h('div', { class: 'dialog-body' }, content));
+  dialog.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    close();
+  });
+  document.body.appendChild(dialog);
+  dialog.showModal();
+  return { dialog, close };
 }
 
 const STATUS = {

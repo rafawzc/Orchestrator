@@ -2,6 +2,7 @@
 import { h, replace, debounce } from '../dom.js';
 import { api } from '../api.js';
 import { state, setBots } from '../state.js';
+import * as panels from '../panels.js';
 import { fmtInt, fmtPct, fmtMinutes } from '../format.js';
 import { pageHeader, loadingState, errorState, emptyState, statusPill, gainBadge, timeEl, attempt, field } from '../ui.js';
 
@@ -65,7 +66,15 @@ function botCard(initial, reload) {
     await attempt(() => api.botAction(bot.id, action), msg);
     await reload();
   };
-  btnStart.addEventListener('click', act('start', `${bot.name} iniciado.`));
+  // Bot com painel: iniciar abre (ou foca) a aba dele e a sessão nasce lá dentro.
+  const startWithPanel = async () => {
+    [btnStart, btnStop, btnRestart].forEach((b) => (b.disabled = true));
+    panels.open(bot.id);
+    const ok = await attempt(() => panels.startSession(bot.id), `${bot.name} iniciado.`);
+    if (ok !== undefined) location.hash = `#/bot?id=${encodeURIComponent(bot.id)}`;
+    await reload();
+  };
+  btnStart.addEventListener('click', bot.ui ? startWithPanel : act('start', `${bot.name} iniciado.`));
   btnStop.addEventListener('click', act('stop', `${bot.name} parado.`));
   btnRestart.addEventListener('click', act('restart', `${bot.name} reiniciado.`));
   btnGain.addEventListener('click', () => {
@@ -104,7 +113,8 @@ function botCard(initial, reload) {
     bot.description ? h('p', { class: 'muted bot-desc', text: bot.description }) : null,
     liveHost,
     metrics,
-    h('div', { class: 'actions' }, btnStart, btnStop, btnRestart, btnGain,
+    h('div', { class: 'actions' }, btnStart, btnStop, btnRestart,
+      bot.ui ? h('a', { class: 'btn', href: `#/bot?id=${encodeURIComponent(bot.id)}`, text: 'Abrir painel' }) : null, btnGain,
       h('a', { class: 'btn btn-ghost', href: `#/logs?bot=${encodeURIComponent(bot.id)}`, text: 'Logs' })),
     panelHost);
   card.classList.toggle('is-running', bot.running);
