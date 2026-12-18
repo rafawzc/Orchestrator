@@ -386,6 +386,10 @@ O painel some ao fechar a aba (`DELETE`), ao reiniciar o orquestrador e com 24 h
   `Sleep`). A tolerância atual (180 s) continua gerando alerta: com o SDK v2 a falta de sinal quer dizer bot travado.
 - `ORCH_DONE` de bot com `ui` encerra a sessão (o processo sai sozinho); não existe `close_on_done`.
 - Vários bots podem ter abas abertas ao mesmo tempo; continua valendo uma execução por bot.
+- As abas ficam **dentro da página Bots**, como guias de navegador: a primeira guia é fixa ("Bots",
+  a lista de cards, não fecha); cada sessão aberta vira uma guia com nome do bot, ponto de estado e
+  "x" para fechar. Abrir um bot que já tem guia apenas a seleciona. Trocar de página do orquestrador
+  e voltar mantém as guias e o estado (store `panels.js`, só em memória).
 
 ## 9. Classes de dados (privacidade)
 
