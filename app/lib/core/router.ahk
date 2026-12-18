@@ -5,6 +5,7 @@
 #Include "%A_LineFile%\..\routes_system.ahk"
 #Include "%A_LineFile%\..\routes_panel.ahk"
 #Include "%A_LineFile%\..\routes_commands.ahk"
+#Include "%A_LineFile%\..\routes_config.ahk"
 ; Recebe {method, path, query, body} e devolve {status, body} (contrato em docs\BRIDGE.md
 ; e API-referencia-go.md). Sem rede: nao ha token, cookie, Host nem Origin.
 
@@ -28,6 +29,7 @@ class Router {
             ["PUT", "^/api/system/settings$", (c, r) => SystemRoutes.Settings(c, r)],
             ["POST", "^/api/shutdown$", (c, r) => SystemRoutes.Shutdown(c, r)],
             ["POST", "^/api/window/hide$", (c, r) => SystemRoutes.Hide(c, r)],
+            ["POST", "^/api/clipboard$", (c, r) => SystemRoutes.Clipboard(c, r)],
             ["GET", "^/api/window/theme$", (c, r) => SystemRoutes.GetTheme(c, r)],
             ["PUT", "^/api/window/theme$", (c, r) => SystemRoutes.SetTheme(c, r)],
             ["GET", "^/api/bots$", (c, r) => BotRoutes.List(c, r)],
@@ -38,6 +40,8 @@ class Router {
             ["PUT", "^/api/bots/" id "/settings$", (c, r) => BotRoutes.Settings(c, r)],
             ["GET", "^/api/bots/" id "/panel$", (c, r) => PanelRoutes.Snapshot(c, r)],
             ["DELETE", "^/api/bots/" id "/panel$", (c, r) => PanelRoutes.Close(c, r)],
+            ["GET", "^/api/bots/" id "/config$", (c, r) => ConfigRoutes.Get(c, r)],
+            ["PUT", "^/api/bots/" id "/config$", (c, r) => ConfigRoutes.Put(c, r)],
             ["POST", "^/api/bots/" id "/commands$", (c, r) => CommandRoutes.Post(c, r)],
             ["POST", "^/api/bots/" id "/prompts/" id "$", (c, r) => PanelRoutes.Reply(c, r)],
             ["GET", "^/api/executions$", (c, r) => DataRoutes.Executions(c, r)],
@@ -71,7 +75,9 @@ class Router {
         try {
             res := this.Dispatch(req, respond)
         } catch as e {
-            this.ctx.Log("rota " req.Get("method", "") " " Router.LogPath(req.Get("path", "")) ": " e.Message " (" e.What ")")
+            ; Rotas de configuracao: a mensagem do AHK pode citar o valor enviado, entao so o tipo vai para o log.
+            what := Router.LogPath(req.Get("path", "")) = "/api/bots/{id}/config" ? Type(e) : e.Message
+            this.ctx.Log("rota " req.Get("method", "") " " Router.LogPath(req.Get("path", "")) ": " what " (" e.What ")")
             res := Router.Err(500, "Não foi possível executar a ação; veja os logs do bot.")
         }
         if IsObject(res)
@@ -82,6 +88,8 @@ class Router {
     static LogPath(path) {
         if RegExMatch(path, "^/api/bots/[^/]+/panel$")
             return "/api/bots/{id}/panel"
+        if RegExMatch(path, "^/api/bots/[^/]+/config$")
+            return "/api/bots/{id}/config"
         if RegExMatch(path, "^/api/bots/[^/]+/prompts/")
             return "/api/bots/{id}/prompts/{pid}"
         return path

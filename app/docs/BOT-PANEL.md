@@ -280,30 +280,44 @@ respondida; 409 bot não está rodando; 503 fila cheia.
 {"schema":{"groups":[...],"fields":[...]},"values":{"cc":"cobranca@empresa.com","modo_envio":"rascunho","cob_senha":{"has_value":true}},"updated_at":"2026-12-18T14:00:00Z","missing":[]}
 ```
 `schema`: o bloco `settings` normalizado pela validação (seção 4.2), o mesmo formato do `bot.json`; é
-de onde a UI monta o formulário (`GET /api/bots` não traz o esquema de settings). `missing`: ids `required` sem valor. 404 se o bot não existe ou não tem `settings`.
+de onde a UI monta o formulário (`GET /api/bots` não traz o esquema de settings). `values` traz o valor efetivo
+(padrão quando nada foi salvo). `missing`: ids `required` sem valor. 404 se o bot não existe ou não tem `settings`.
 
 `PUT` corpo `{"values":{...}}`:
-- Campo comum ausente → volta ao `default`.
-- `secret`: texto não vazio = novo valor; ausente = mantém; `{"clear":true}` = apaga.
+- O PUT **substitui tudo**: campo comum ausente → volta ao `default`. Texto vazio explícito (`""`) em `text`/`textarea`
+  não obrigatório vale como vazio; em campo `required` é erro.
+- `secret`: texto não vazio = novo valor; ausente ou `""` = mantém; `{"clear":true}` = apaga (recusado se o campo é `required`).
+- Campo desabilitado por `enabled_if`: não é validado, volta ao `default` e é enviado ao bot com o `default`. Segredo
+  desabilitado continua guardado, mas o bot recebe `""` enquanto estiver desabilitado.
 - Fluxo: valida pelo esquema → se o bot está rodando, envia `cmd:"config"` e espera o ACK (10 s) → só então grava.
+  Bot rodando só com `settings` (sem `ui`, sem painel) não tem como confirmar: o comando é enviado e a gravação segue.
+- Só um PUT por bot por vez: outro enquanto o ACK não chegou responde 409.
+- Recusa do bot (`ok:false`): sempre 422 com a mensagem fixa `O bot recusou a configuração.`; o texto livre do bot
+  não é repassado. Se o bot aceitar mas a gravação falhar, a config anterior é reenviada ao bot (500 informa o resultado).
 
 | Status | Quando |
 |--------|--------|
 | 200 | mesma forma do `GET` |
 | 400 | corpo inválido ou campo desconhecido |
 | 404 | bot sem `settings` |
-| 422 | validação do esquema ou recusa do bot (`details`/`error`); nada é gravado |
+| 409 | já existe um PUT desse bot esperando o ACK |
+| 422 | validação do esquema (`details`) ou recusa do bot (mensagem fixa); nada é gravado |
 | 500 | falha ao gravar arquivo ou Credential Manager; nada parcial fica valendo |
 | 504 | bot rodando não respondeu em 10 s; nada é gravado |
 
 `POST /api/bots/{id}/start` passa a responder **422** `Preencha as configurações obrigatórias.` com
-`details` quando `missing` não está vazio.
+`details` (`field`, `label`, `message`) quando `missing` não está vazio. A regra vale para qualquer início de bot
+(rota, reinício, cadeia, agendamento): o `Runner` recusa com `config_missing` (cadeia: passo `infra_error`).
+Segredo com `has_value` que não pode ser lido do cofre conta como faltando. Se a primeira linha `config` não puder ser
+montada ou enviada, o bot é encerrado e o início falha.
 
 **Segredos**: Windows Credential Manager (`advapi32\CredWriteW`/`CredReadW`/`CredDeleteW`, credencial
 genérica, `TargetName = "OrchestratorV2/<bot_id>/<campo>"`, `CRED_PERSIST_LOCAL_MACHINE`). Se a API falhar
 (política da máquina), usa DPAPI (`crypt32\CryptProtectData`, escopo do usuário) em
 `data\bot_config\<id>.secrets`. O JSON de configuração guarda só `{"has_value":true,"store":"credman"|"dpapi"}`.
 O texto do segredo só sai do cofre para o stdin do bot. Nunca vai para a UI, log, evento ou arquivo em claro.
+Ids usados no nome da credencial e do arquivo: bot `^[A-Za-z0-9_-]{1,64}\z`, campo `^[a-z][a-z0-9_]{0,39}\z`.
+Os buffers dos comandos são zerados depois de escritos no pipe.
 
 ### 5.5 `POST /api/clipboard`
 Corpo `{"text":"..."}` → 200 `{"ok":true}`. O host grava em `A_Clipboard` e confere com `ClipWait(1)`.
@@ -420,7 +434,7 @@ O painel some ao fechar a aba (`DELETE`), ao reiniciar o orquestrador e com 24 h
 |--------|---------|---------|
 | **A. Registro** | `ORCH_LOG`, texto solto, `ORCH_STATE_SET`, nota do `ORCH_DONE`, contagens, execuções, alertas, log técnico | mascarado (`redact`) e gravado, como hoje |
 | **B. Painel ao vivo** | `ORCH_UI`, `ORCH_RESULT`, `ORCH_PROMPT`, `data`/`error` do `ORCH_ACK`, `args` de comandos, prévia de mensagem, texto copiado, respostas de `GET /panel` | **dado real, sem máscara**, só em memória (`PanelStore`, fila do stdin) e na UI. Nunca vai para Store, `applog`, nota de execução, alerta, evento `logs` ou `Debug` |
-| **C. Segredo** | campos `secret` | Credential Manager (ou DPAPI). Só sai para o stdin do bot. A UI recebe `{"has_value":bool}` |
+| **C. Segredo** | campos `secret` | Credential Manager (ou DPAPI). Só sai para o stdin do bot. A UI recebe `{"has_value":bool}`. O DPAPI usa o escopo do usuário e **sem entropia extra**: qualquer processo do mesmo usuário Windows consegue decifrar o `.secrets` (e ler a credencial do Credential Manager); o cofre protege contra arquivo copiado/backup, não contra código rodando como o próprio usuário |
 | Configuração | campos não secretos | `data\bot_config\<id>.json`, sem máscara (é a configuração do próprio operador). Nunca registrada em log |
 
 Regras para quem implementa:

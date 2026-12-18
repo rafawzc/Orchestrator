@@ -9,6 +9,7 @@
 #Include "%A_LineFile%\..\handoff.ahk"
 #Include "%A_LineFile%\..\applog.ahk"
 #Include "%A_LineFile%\..\uiprefs.ahk"
+#Include "%A_LineFile%\..\bot_config.ahk"
 ; Tudo o que o roteador precisa, montado em um unico lugar.
 
 class AppContext {
@@ -29,12 +30,15 @@ class AppContext {
         this.store := Store({ dir: this.cfg.DataDir, detailTtlSec: detailTtl, statsDays: this.cfg.AggregateRetentionDays,
             logf: (t) => this.Log(t) })
         this.catalog := Catalog(this.cfg)
+        cfgDir := this.cfg.DataDir "\bot_config"
+        this.botConfig := BotConfigStore(cfgDir, SecretVault(CredManBackend(), DpapiBackend(cfgDir)))
         this.runner := Runner(this.cfg, this.store, this.pub, (id) => this.catalog.Lookup(id))
         this.runner.Logf := (t) => this.Log(t)
         this.cmdPending := Map()  ; botId -> {execId, id}: acao do operador esperando ACK (uma por bot)
         this.panelSend := (botId, cmd, args) => this.SendToBot(botId, cmd, args)   ; nunca bloqueia; false se a fila encheu
         this.panelKill := (botId) => this.runner.ForceStop(botId)
         this.runner.ConfigFor := (botId) => this.configFor(botId)
+        this.runner.MissingFor := (botId) => this.missingLabels(botId)
         this.panels := PanelStore(this.pub)
         this.panels.Sender := (botId, cmd, args) => IsObject(this.panelSend) ? (this.panelSend)(botId, cmd, args) : false
         this.panels.Kill := (botId) => IsObject(this.panelKill) ? (this.panelKill)(botId) : false
@@ -46,8 +50,29 @@ class AppContext {
         this.lastDiscovery := Tempo.Epoch()
     }
 
-    ; Valores de configuracao entregues ao bot na primeira linha do stdin (passo 4 preenche).
-    configFor(botId) => Map()
+    ; Valores de configuracao entregues ao bot na primeira linha do stdin: padroes + salvos + texto dos segredos.
+    ; Bot sem "settings" recebe um objeto vazio.
+    configFor(botId) {
+        bot := this.catalog.Lookup(botId)
+        if (!IsObject(bot) || !IsObject(bot["settings"]))
+            return Map()
+        return this.botConfig.Effective(botId, bot["settings"])
+    }
+
+    ; Rotulos dos campos obrigatorios sem valor (segredo ilegivel conta como faltando). Vale para qualquer
+    ; inicio de bot (rota, cadeia, agendamento).
+    missingLabels(botId) {
+        bot := this.catalog.Lookup(botId)
+        if (!IsObject(bot) || !IsObject(bot["settings"]))
+            return []
+        labels := Map()
+        for f in bot["settings"]["fields"]
+            labels[f["id"]] := f["label"]
+        out := []
+        for id in this.botConfig.Missing(botId, bot["settings"], true)
+            out.Push(labels[id])
+        return out
+    }
 
     SendToBot(botId, cmd, args) {
         try {

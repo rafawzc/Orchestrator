@@ -17,5 +17,6 @@
 #Include "%A_LineFile%\..\test_hardening.ahk"
 #Include "%A_LineFile%\..\test_panel.ahk"
 #Include "%A_LineFile%\..\test_commands.ahk"
+#Include "%A_LineFile%\..\test_bot_config.ahk"
 
 ExitApp(RunAllTests())
