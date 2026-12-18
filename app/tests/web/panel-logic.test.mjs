@@ -4,7 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   newSession, applySnapshot, applyEvent, applyOp, rowsOf, filterRows, toTsv, statusGroups,
-  effectiveState, actionEnabled, tableKeys, formatDuration, formatCell, uploadName, todayISO,
+  effectiveState, actionEnabled, tableKeys, formatDuration, formatCell, uploadName, todayISO, visibleRows, valueOf, toneOf,
+  RESULTS_MAX, MAX_TABLE_ROWS, MAX_RESULT_ROWS, MAX_LIMITS,
 } from '../../web/js/panel-logic.js';
 
 const UI = { widgets: [{ id: 'fila', type: 'table', key: 'ficha', columns: [{ id: 'ficha' }, { id: 'nome' }, { id: 'status' }] }] };
@@ -139,4 +140,101 @@ test('formatadores', () => {
   assert.equal(formatCell(null, 'text'), '');
   assert.equal(todayISO(new Date(2026, 11, 8)), '2026-12-08');
   assert.equal(uploadName('planilha.csv', new Date(2026, 11, 8, 9, 5, 3)), '20261208-090503_planilha.csv');
+});
+
+test('resultado: o mesmo id substitui, e passa de 20 o mais antigo sai', () => {
+  const s = loaded();
+  for (let i = 0; i < RESULTS_MAX + 3; i++) applyOp(s, { op: 'result', result: { id: `r${i}`, title: `T${i}`, row_count: i } });
+  assert.equal(s.results.length, RESULTS_MAX);
+  assert.equal(s.results[0].id, 'r3');
+  applyOp(s, { op: 'result', result: { id: 'r5', title: 'novo', row_count: 99 } });
+  assert.equal(s.results.filter((r) => r.id === 'r5').length, 1);
+  assert.equal(s.results.find((r) => r.id === 'r5').title, 'novo');
+});
+
+test('snapshot limita linhas de resultado, de tabela e deduplica avisos de limite', () => {
+  const s = newSession('b');
+  s.tableKeys = tableKeys(UI);
+  const big = Array.from({ length: MAX_RESULT_ROWS + 5 }, (_, i) => [String(i)]);
+  const rows = Array.from({ length: MAX_TABLE_ROWS + 5 }, (_, i) => ({ ficha: String(i) }));
+  applySnapshot(s, { execution_id: 1, seq: 1, tables: { fila: { rows } }, results: [{ id: 'r', columns: [], rows: big }],
+    limits: [{ target: 'fila', message: 'x' }, { target: 'fila', message: 'x' }] });
+  assert.equal(s.results[0].rows.length, MAX_RESULT_ROWS);
+  assert.equal(s.results[0].truncated, true);
+  assert.equal(s.tables.get('fila').size, MAX_TABLE_ROWS);
+  assert.equal(s.limits.filter((l) => l.message === 'x').length, 1);
+  assert.ok(s.limits.length <= MAX_LIMITS);
+});
+
+test('linhas novas além do teto são descartadas com um único aviso; atualizar linha existente continua valendo', () => {
+  const s = newSession('b');
+  s.tableKeys = tableKeys(UI);
+  s.panel = true;
+  s.loaded = true;
+  const first = Array.from({ length: MAX_TABLE_ROWS }, (_, i) => ({ ficha: String(i), status: 'a' }));
+  applyOp(s, { op: 'rows', table: 'fila', rows: first });
+  applyOp(s, { op: 'rows', table: 'fila', rows: [{ ficha: 'extra' }] });
+  const dirty = applyOp(s, { op: 'rows', table: 'fila', rows: [{ ficha: 'extra2' }, { ficha: '0', status: 'b' }] });
+  assert.equal(s.tables.get('fila').size, MAX_TABLE_ROWS);
+  assert.equal(s.tables.get('fila').get('0').status, 'b');
+  assert.equal(s.limits.length, 1);
+  assert.equal(dirty.has('limits'), false, 'aviso repetido não suja a tela');
+});
+
+test('limit repetido no evento não duplica', () => {
+  const s = loaded();
+  applyOp(s, { op: 'limit', target: 'fila', message: 'cheio' });
+  applyOp(s, { op: 'limit', target: 'fila', message: 'cheio' });
+  assert.equal(s.limits.length, 1);
+});
+
+test('evento com faixa sobreposta ao seq atual pede nova foto; contida é ignorada', () => {
+  const s = loaded(); // seq 10
+  assert.equal(applyEvent(s, { execution_id: 7, seq_from: 8, seq_to: 12, ops: [{ op: 'set', values: { total: 77 } }] }).outcome, 'resync');
+  assert.equal(s.values.total, 3, 'nada aplicado pela metade');
+  assert.equal(applyEvent(s, { execution_id: 7, seq_from: 9, seq_to: 10, ops: [] }).outcome, 'stale');
+});
+
+test('valores e tons com ids herdados do protótipo não vazam', () => {
+  const s = loaded();
+  applyOp(s, { op: 'set', values: { constructor: 'meu', __proto__: 'x' } });
+  assert.equal(valueOf(s, 'constructor'), 'meu');
+  assert.equal(valueOf(s, 'toString'), undefined);
+  assert.equal(valueOf(s, 'hasOwnProperty'), undefined);
+  assert.equal(toneOf({ ok: 'ok' }, 'constructor'), undefined);
+  assert.equal(toneOf({ ok: 'ok' }, 'ok'), 'ok');
+  const keys = tableKeys({ widgets: [{ id: 'toString', type: 'table', key: 'k' }] });
+  assert.equal(keys.toString, 'k');
+  assert.equal(tableKeys(UI).valueOf, undefined);
+  const op = { op: 'rows', table: 'constructor', rows: [{ k: '1' }] };
+  applyOp(s, op); // tabela não declarada: ignorada
+  assert.equal(s.tables.has('constructor'), false);
+});
+
+test('visibleRows: sem filtro percorre só até o teto; filtro conta tudo; recentes primeiro', () => {
+  const s = newSession('b');
+  s.tableKeys = tableKeys(UI);
+  const cols = UI.widgets[0].columns;
+  applyOp(s, { op: 'rows', table: 'fila', rows: Array.from({ length: 1000 }, (_, i) => ({ ficha: String(i), nome: i % 10 === 0 ? 'Zé Teste' : 'Outro', status: 'p' })) });
+  let r = visibleRows(s, 'fila', cols, { cap: 200 });
+  assert.equal(r.rows.length, 200);
+  assert.equal(r.total, 1000);
+  assert.equal(r.rows[0].ficha, '0');
+  r = visibleRows(s, 'fila', cols, { cap: 200, query: 'zé' });
+  assert.equal(r.matched, 100);
+  applyOp(s, { op: 'rows', table: 'fila', rows: [{ ficha: '900', status: 'ok' }] });
+  r = visibleRows(s, 'fila', cols, { cap: 5, recent: true });
+  assert.equal(r.rows[0].ficha, '900');
+  assert.equal(visibleRows(s, 'nada', cols, { cap: 5 }).rows.length, 0);
+});
+
+test('formatCell: bordas de dinheiro, data e número', () => {
+  assert.equal(formatCell('abc', 'money'), 'abc');
+  assert.equal(formatCell('', 'money'), '');
+  assert.equal(formatCell('2026-12-18T10:00:00Z', 'date'), '18/12/2026');
+  assert.equal(formatCell('não é data', 'date'), 'não é data');
+  assert.equal(formatCell('não é data', 'datetime'), 'não é data');
+  assert.equal(formatCell('12', 'number'), '12');
+  assert.equal(formatCell(0, 'text'), '0');
+  assert.equal(formatCell(undefined, 'text'), '');
 });

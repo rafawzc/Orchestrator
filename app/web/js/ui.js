@@ -2,6 +2,7 @@
 import { h, icon } from './dom.js';
 import { relTime } from './format.js';
 
+let modalCount = 0; // ids únicos de título para qualquer diálogo aberto ao mesmo tempo
 const TOAST_MAX = 4;
 const TOAST_MS = 5000;
 
@@ -31,7 +32,8 @@ export async function attempt(fn, successMessage) {
 // signal (opcional): ao abortar, o diálogo fecha sozinho e responde false.
 export function confirmDialog({ title, message, confirmLabel = 'Confirmar', cancelLabel = 'Cancelar', danger = false, signal }) {
   return new Promise((resolve) => {
-    const dialog = h('dialog', { class: 'dialog', 'aria-labelledby': 'dlg-title' });
+    const titleId = `dlg-title-${++modalCount}`;
+    const dialog = h('dialog', { class: 'dialog', 'aria-labelledby': titleId });
     let done = false;
     const finish = (value) => {
       if (done) return;
@@ -42,7 +44,7 @@ export function confirmDialog({ title, message, confirmLabel = 'Confirmar', canc
     };
     if (signal) signal.addEventListener('abort', () => finish(false), { once: true });
     dialog.append(
-      h('h2', { id: 'dlg-title', text: title }),
+      h('h2', { id: titleId, text: title }),
       h('p', { text: message }),
       h('div', { class: 'actions end' },
         h('button', { class: 'btn', type: 'button', text: cancelLabel, onclick: () => finish(false) }),
@@ -56,8 +58,6 @@ export function confirmDialog({ title, message, confirmLabel = 'Confirmar', canc
     dialog.querySelector('.btn').focus();
   });
 }
-
-let modalCount = 0;
 
 // Janela modal genérica (formulários, editor, resultados). content: Node ou lista de Nodes.
 // Devolve { dialog, close }. onClose roda uma vez, por botão, Esc ou close().

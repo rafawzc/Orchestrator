@@ -5,6 +5,7 @@ import { h, replace, debounce } from './dom.js';
 import { api } from './api.js';
 import { toast, confirmDialog, openModal, field } from './ui.js';
 import { describeError } from './panel-fields.js';
+import { valueOf } from './panel-logic.js';
 
 const PREVIEW_DEBOUNCE_MS = 500;
 const NAME_MAX = 60;
@@ -14,7 +15,7 @@ const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 export function openMessageEditor(ctx, def) {
   const maxLength = def.max_length || 5000;
-  const valueNow = () => ({ presets: [], variables: [], ...(ctx.getSession().values[def.id] || {}) });
+  const valueNow = () => ({ presets: [], variables: [], ...(valueOf(ctx.getSession(), def.id) || {}) });
   let editingId = null; // null = modelo novo (ainda não salvo)
   let previewToken = 0;
   let busy = false;
@@ -44,13 +45,21 @@ export function openMessageEditor(ctx, def) {
   }
 
   const command = async (suffix, args) => {
-    busy = true;
-    paintButtons();
     try {
       return (await api.command(ctx.botId, `${def.id}.${suffix}`, args)) || {};
     } catch (err) {
       toast(describeError(err), 'error');
       return null;
+    }
+  };
+
+  // Trava os botões desde o clique (inclusive durante a confirmação), para não abrir dois diálogos.
+  const guarded = (fn) => async (...args) => {
+    if (busy) return;
+    busy = true;
+    paintButtons();
+    try {
+      await fn(...args);
     } finally {
       busy = false;
       paintButtons();
@@ -118,11 +127,11 @@ export function openMessageEditor(ctx, def) {
     onTextChanged();
   }
 
-  async function selectPreset(preset) {
+  const selectPreset = guarded(async (preset) => {
     if (preset.id === editingId) return;
     if (isDirty() && !(await confirmDiscard())) return;
     load(preset);
-  }
+  });
 
   function insertAtCursor(text) {
     const start = textArea.selectionStart ?? textArea.value.length;
@@ -138,7 +147,7 @@ export function openMessageEditor(ctx, def) {
     onTextChanged();
   }
 
-  async function save() {
+  const save = guarded(async () => {
     const name = nameInput.value.trim();
     const text = textArea.value;
     if (!name || name.length > NAME_MAX) return toast(`Dê um nome ao modelo (até ${NAME_MAX} caracteres).`, 'warn');
@@ -157,11 +166,10 @@ export function openMessageEditor(ctx, def) {
     editingId = (res.data && res.data.preset_id) || id;
     toast('Modelo salvo.', 'success');
     paintList();
-    paintButtons();
     return undefined;
-  }
+  });
 
-  async function remove() {
+  const remove = guarded(async () => {
     const target = valueNow().presets.find((p) => p.id === editingId);
     if (!target) return;
     const ok = await confirmDialog({ title: 'Excluir modelo?', message: `O modelo "${target.name}" será excluído.`, confirmLabel: 'Excluir', danger: true });
@@ -170,13 +178,13 @@ export function openMessageEditor(ctx, def) {
       toast('Modelo excluído.', 'success');
       load(null);
     }
-  }
+  });
 
-  async function use() {
+  const use = guarded(async () => {
     if (editingId === null) return;
     if (isDirty() && !(await confirmDialog({ title: 'Usar sem salvar?', message: 'O bot vai usar a versão salva do modelo, sem as alterações desta tela.', confirmLabel: 'Usar assim mesmo' }))) return;
     if (await command('select', { preset_id: editingId })) toast('Modelo definido como o que o bot usa.', 'success');
-  }
+  });
 
   function duplicate() {
     const current = valueNow().presets.find((p) => p.id === editingId);
@@ -192,10 +200,10 @@ export function openMessageEditor(ctx, def) {
   buttons.del.addEventListener('click', remove);
   buttons.use.addEventListener('click', use);
   buttons.dup.addEventListener('click', duplicate);
-  buttons.add.addEventListener('click', async () => {
+  buttons.add.addEventListener('click', guarded(async () => {
     if (isDirty() && !(await confirmDiscard())) return;
     load(null);
-  });
+  }));
 
   const content = h('div', { class: 'editor-layout' },
     h('aside', { class: 'editor-side' }, h('div', { class: 'eyebrow', text: 'Modelos' }), list, buttons.add),

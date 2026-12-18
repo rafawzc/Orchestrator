@@ -1,14 +1,15 @@
 // "Ver resultados": modal com todos os resultados do painel e botões de copiar (TSV para planilha).
 // O texto vai para a área de transferência do Windows pelo host (POST /api/clipboard).
-import { h, replace } from './dom.js';
+import { h, replace, debounce } from './dom.js';
 import { api } from './api.js';
 import { fmtInt } from './format.js';
-import { toast, openModal, emptyState } from './ui.js';
-import { refresh, get } from './panels.js';
+import { toast, openModal, emptyState, errorState } from './ui.js';
+import { refresh, get, watch } from './panels.js';
 import { toTsv, statusGroups } from './panel-logic.js';
 import { describeError } from './panel-fields.js';
 
 const PREVIEW_ROWS = 50;
+const RELOAD_DEBOUNCE_MS = 400;
 
 async function copy(columns, rows, header) {
   try {
@@ -19,22 +20,26 @@ async function copy(columns, rows, header) {
   }
 }
 
-function copyButton(label, onclick, primary) {
-  return h('button', { class: `btn${primary ? ' btn-primary' : ''}`, type: 'button', text: label, onclick });
+function copyButton(label, onclick, primary, disabled) {
+  return h('button', { class: `btn${primary ? ' btn-primary' : ''}`, type: 'button', text: label, disabled, onclick });
 }
 
-function resultBlock(result, headerDefault) {
+function resultBlock(result, headerDefault, reload) {
   const columns = result.columns || [];
-  const rows = result.rows || [];
+  const loaded = Array.isArray(result.rows); // o evento só traz o resumo; as linhas vêm na foto
+  const rows = loaded ? result.rows : [];
+  const blocked = !loaded || rows.length === 0; // nunca copia texto vazio
   const groups = statusGroups(result);
   const shown = rows.slice(0, PREVIEW_ROWS);
   return h('section', { class: 'result-block' },
     h('header', { class: 'result-head' },
       h('div', null, h('h3', { text: result.title }),
-        h('p', { class: 'muted small', text: [`${fmtInt(rows.length)} linhas`, result.summary, result.incompleto ? 'Resultado incompleto: o bot terminou antes de fechá-lo.' : ''].filter(Boolean).join(' · ') }))),
+        h('p', { class: 'muted small', text: [loaded ? `${fmtInt(rows.length)} linhas` : '', result.summary, result.incompleto ? 'Resultado incompleto: o bot terminou antes de fechá-lo.' : ''].filter(Boolean).join(' · ') }))),
     h('div', { class: 'actions' },
-      copyButton('Copiar', () => copy(columns, rows, false), !headerDefault),
-      copyButton('Copiar com cabeçalho', () => copy(columns, rows, true), headerDefault)),
+      copyButton('Copiar', () => copy(columns, rows, false), !headerDefault, blocked),
+      copyButton('Copiar com cabeçalho', () => copy(columns, rows, true), headerDefault, blocked)),
+    !loaded ? h('p', { class: 'error-text', role: 'alert' }, 'As linhas deste resultado não chegaram. ', h('button', { class: 'btn', type: 'button', text: 'Tentar de novo', onclick: reload })) : null,
+    loaded && rows.length === 0 ? h('p', { class: 'muted small', text: 'Este resultado não tem linhas para copiar.' }) : null,
     groups.length
       ? h('div', { class: 'status-copy' }, h('span', { class: 'eyebrow', text: 'Copiar por status' }),
         h('div', { class: 'chips' }, groups.map((g) => h('button', {
@@ -49,10 +54,24 @@ function resultBlock(result, headerDefault) {
 
 export async function openResults(botId, ui) {
   const body = h('div', { class: 'stack' }, h('p', { class: 'muted', text: 'Carregando resultados…' }));
-  openModal({ title: (ui.results && ui.results.label) || 'Resultados', content: body, wide: true });
-  await refresh(botId); // o evento só traz o resumo; as linhas vêm na foto
-  const s = get(botId);
   const headerDefault = Boolean(ui.results && ui.results.copy_header_default);
-  const results = s ? [...s.results].reverse() : [];
-  replace(body, results.length ? results.map((r) => resultBlock(r, headerDefault)) : emptyState('Nenhum resultado ainda', 'Os resultados aparecem aqui quando o bot terminar um lote.'));
+  let open = true;
+  const render = () => {
+    const s = get(botId);
+    if (s && s.loadError) {
+      replace(body, errorState(s.loadError, reload));
+      return;
+    }
+    const results = s ? [...s.results].reverse() : [];
+    replace(body, results.length ? results.map((r) => resultBlock(r, headerDefault, reload)) : emptyState('Nenhum resultado ainda', 'Os resultados aparecem aqui quando o bot terminar um lote.'));
+  };
+  async function reload() {
+    await refresh(botId);
+    if (open) render();
+  }
+  const reloadSoon = debounce(reload, RELOAD_DEBOUNCE_MS);
+  // Um resultado novo chega como resumo: relê a foto para ter as linhas, com o modal aberto.
+  const unwatch = watch(botId, (dirty) => { if (open && dirty.has('results')) reloadSoon(); });
+  openModal({ title: (ui.results && ui.results.label) || 'Resultados', content: body, wide: true, onClose: () => { open = false; reloadSoon.cancel(); unwatch(); } });
+  await reload();
 }

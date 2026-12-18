@@ -4,7 +4,7 @@
 // Nenhum dado do esquema ou do bot entra por HTML: só textContent (h() e text).
 import { h, replace, debounce } from './dom.js';
 import { fmtInt, fmtClock } from './format.js';
-import { stateInfo, effectiveState, actionEnabled, rowsOf, filterRows, formatCell, formatDuration } from './panel-logic.js';
+import { stateInfo, effectiveState, actionEnabled, visibleRows, valueOf, toneOf, formatCell, formatDuration } from './panel-logic.js';
 import { performAction, inlineActionForm } from './panel-fields.js';
 import { openMessageEditor } from './panel-editor.js';
 
@@ -58,7 +58,7 @@ function statsWidget(def) {
     el: h('section', { class: 'panel-widget panel-stats', dataset: { widget: def.id } }, h('dl', { class: 'stat-grid' }, cells.map((c) => c.el))),
     watch: ['values'],
     update(s) {
-      for (const { item, dd } of cells) dd.textContent = formatStat(s.values[item.id], item.format);
+      for (const { item, dd } of cells) dd.textContent = formatStat(valueOf(s, item.id), item.format);
     },
   };
 }
@@ -71,7 +71,7 @@ function progressWidget(def) {
     el: titled(def, bar, caption),
     watch: ['values'],
     update(s) {
-      const v = s.values[def.id] || {};
+      const v = valueOf(s, def.id) || {};
       const total = Number(v.total) || 0;
       const current = Number(v.current) || 0;
       const pct = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
@@ -88,7 +88,7 @@ function textWidget(def) {
     el: titled(def, body),
     watch: ['values'],
     update(s) {
-      const v = s.values[def.id];
+      const v = valueOf(s, def.id);
       body.textContent = v === undefined || v === null ? '' : String(v);
       body.hidden = !body.textContent;
     },
@@ -98,7 +98,7 @@ function textWidget(def) {
 // ---- tabela ao vivo ----
 function cellFor(col, value) {
   const text = formatCell(value, col.format);
-  const tone = col.tones && col.tones[String(value)];
+  const tone = toneOf(col.tones, value);
   const classes = col.format === 'number' || col.format === 'money' ? 'num' : '';
   return h('td', { class: classes }, tone ? h('span', { class: `pill pill-${TONE_PILL[tone] || 'muted'}`, text }) : text);
 }
@@ -106,6 +106,7 @@ function cellFor(col, value) {
 function tableWidget(def) {
   let query = '';
   let cap = ROW_STEP;
+  let recent = false;
   let last = null;
   const tbody = h('tbody');
   const info = h('span', { class: 'muted small' });
@@ -119,22 +120,23 @@ function tableWidget(def) {
     ? h('input', { class: 'input', type: 'search', placeholder: 'Filtrar linhas…', 'aria-label': `Filtrar ${def.label}`, autocomplete: 'off',
       oninput: debounce((e) => { query = e.target.value; cap = ROW_STEP; if (last) paint(last); }, FILTER_DEBOUNCE_MS) })
     : null;
+  // Num lote grande as linhas que mudam ficam longe do topo: este botão traz as atualizadas primeiro.
+  const recentBox = h('input', { type: 'checkbox', onchange: (e) => { recent = e.target.checked; cap = ROW_STEP; if (last) paint(last); } });
+  const recentLabel = h('label', { class: 'check inline-check' }, recentBox, h('span', { text: 'Atualizadas primeiro' }));
 
   function paint(s) {
     last = s;
-    const all = rowsOf(s, def.id);
-    const rows = filterRows(all, def.columns, query);
-    const shown = rows.slice(0, cap);
-    replace(tbody, shown.length
-      ? shown.map((row) => h('tr', null, def.columns.map((c) => cellFor(c, row[c.id]))))
-      : h('tr', null, h('td', { class: 'muted', colspan: def.columns.length, text: all.length ? 'Nenhuma linha com esse filtro.' : 'Sem linhas ainda.' })));
-    info.textContent = query ? `${fmtInt(rows.length)} de ${fmtInt(all.length)} linhas` : `${fmtInt(all.length)} linhas`;
-    more.hidden = rows.length <= cap;
-    more.textContent = `Mostrar mais ${ROW_STEP} (${fmtInt(shown.length)} de ${fmtInt(rows.length)})`;
+    const { rows, total, matched } = visibleRows(s, def.id, def.columns, { query, cap, recent });
+    replace(tbody, rows.length
+      ? rows.map((row) => h('tr', null, def.columns.map((c) => cellFor(c, row[c.id]))))
+      : h('tr', null, h('td', { class: 'muted', colspan: def.columns.length, text: total ? 'Nenhuma linha com esse filtro.' : 'Sem linhas ainda.' })));
+    info.textContent = query ? `${fmtInt(matched)} de ${fmtInt(total)} linhas` : `${fmtInt(total)} linhas`;
+    more.hidden = matched <= cap;
+    more.textContent = `Mostrar mais ${ROW_STEP} (${fmtInt(rows.length)} de ${fmtInt(matched)})`;
   }
 
   return {
-    el: titled(def, h('div', { class: 'table-tools' }, search, info),
+    el: titled(def, h('div', { class: 'table-tools' }, search, recentLabel, info),
       h('div', { class: 'table-wrap panel-table' }, h('table', { class: 'table compact' }, head, tbody)), more),
     watch: [`table:${def.id}`],
     update: paint,
@@ -222,7 +224,7 @@ function messageEditorWidget(def, ctx) {
       h('button', { class: 'btn', type: 'button', text: def.button_label || 'Editar mensagem', onclick: () => openMessageEditor(ctx, def) }))),
     watch: ['values'],
     update(s) {
-      const value = s.values[def.id];
+      const value = valueOf(s, def.id);
       const presets = (value && value.presets) || [];
       const chosen = presets.find((p) => p.selected) || null;
       summary.textContent = chosen

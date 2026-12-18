@@ -53,6 +53,7 @@
 .panel-table thead th { position: sticky; top: 0; z-index: 1; background: var(--surface-2); white-space: nowrap; }
 .panel-table td { white-space: nowrap; max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
 .panel-widget > .btn { margin-top: 12px; }
+.inline-check { margin-top: 0; }
 
 /* Log ao vivo: reaproveita o terminal da página de logs, com altura própria */
 .panel-log .terminal { height: 320px; min-height: 0; }

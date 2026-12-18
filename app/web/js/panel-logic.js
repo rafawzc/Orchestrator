@@ -5,6 +5,9 @@
 import { fmtInt, fmtMoney, fmtDateTime } from './format.js';
 
 export const LOG_RING = 500;
+export const MAX_TABLE_ROWS = 20000; // teto do cliente por tabela (o host já limita em 5000)
+export const MAX_RESULT_ROWS = 20000;
+export const MAX_LIMITS = 50;
 export const RESULTS_MAX = 20;
 export const NO_STATUS_LABEL = '(sem status)';
 
@@ -26,16 +29,23 @@ export function stateInfo(state) {
   return STATE_INFO[state] || [state || '—', 'muted'];
 }
 
+// Objetos cujas chaves vêm do bot (ids de widget, de tabela) não herdam de Object.prototype:
+// um id como "constructor" não pode devolver uma função do protótipo.
+const plain = (...sources) => Object.assign(Object.create(null), ...sources);
+
 export function newSession(botId) {
   return {
     botId, panel: false, loaded: false, executionId: null, seq: 0, session: 'none', state: 'idle', endStatus: null,
-    status: { message: '', current: '' }, values: {}, tables: new Map(), tableKeys: {}, log: [], results: [], prompts: [], limits: [],
+    status: { message: '', current: '' }, values: plain(), tables: new Map(), stamps: new Map(), stampSeq: 0, tableKeys: plain(), log: [], results: [], prompts: [], limits: [],
   };
 }
 
+export const valueOf = (s, id) => (Object.hasOwn(s.values, id) ? s.values[id] : undefined);
+export const toneOf = (tones, value) => (tones && Object.hasOwn(tones, String(value)) ? tones[String(value)] : undefined);
+
 // Mapa tabela -> coluna-chave, lido do esquema `ui` do bot.
 export function tableKeys(ui) {
-  const keys = {};
+  const keys = plain();
   for (const w of (ui && ui.widgets) || []) if (w.type === 'table') keys[w.id] = w.key;
   return keys;
 }
@@ -65,10 +75,26 @@ function loadTable(s, id, rows) {
   const map = new Map();
   const col = s.tableKeys[id];
   for (const row of rows || []) {
+    if (map.size >= MAX_TABLE_ROWS) {
+      addLimit(s, id, `A tela mostra no máximo ${MAX_TABLE_ROWS} linhas desta tabela.`);
+      break;
+    }
     const k = col ? keyOf(row[col]) : null;
     if (k !== null) map.set(k, row);
   }
   s.tables.set(id, map);
+}
+
+// Aviso de limite sem repetição (o host manda um por alvo; o cliente também deduplica).
+function addLimit(s, target, message) {
+  if (s.limits.some((l) => l.target === target && l.message === message) || s.limits.length >= MAX_LIMITS) return false;
+  s.limits.push({ target, message });
+  return true;
+}
+
+function capResult(result) {
+  const rows = Array.isArray(result.rows) ? result.rows : undefined;
+  return rows && rows.length > MAX_RESULT_ROWS ? { ...result, rows: rows.slice(0, MAX_RESULT_ROWS), truncated: true } : result;
 }
 
 export function applySnapshot(s, snap) {
@@ -80,38 +106,52 @@ export function applySnapshot(s, snap) {
   s.state = snap.state || 'idle';
   s.endStatus = snap.end_status || null;
   s.status = { message: (snap.status && snap.status.message) || '', current: (snap.status && snap.status.current) || '' };
-  s.values = { ...(snap.values || {}) };
+  s.values = plain(snap.values);
   s.tables = new Map();
+  s.stamps = new Map();
   for (const [id, table] of Object.entries(snap.tables || {})) loadTable(s, id, table && table.rows);
   s.log = (snap.log || []).slice(-LOG_RING);
-  s.results = [...(snap.results || [])];
+  s.results = (snap.results || []).slice(-RESULTS_MAX).map(capResult);
   s.prompts = [...(snap.prompts || [])];
-  s.limits = [...(snap.limits || [])];
+  s.limits = [];
+  for (const l of snap.limits || []) addLimit(s, l.target, String(l.message || ''));
 }
 
 // Painel inexistente no host (404): sessão "sem sessão", pronta para "Iniciar sessão".
 export function clearPanel(s) {
   const keys = s.tableKeys;
   Object.assign(s, newSession(s.botId), { tableKeys: keys, loaded: true });
+  s.executionId = null;
 }
 
 function upsertRows(s, op, dirty) {
   const col = s.tableKeys[op.table];
   if (!col) return;
   const map = tableOf(s, op.table);
+  if (!s.stamps.has(op.table)) s.stamps.set(op.table, new Map());
+  const stamps = s.stamps.get(op.table);
   for (const row of op.rows || []) {
     const k = keyOf(row && row[col]);
     if (k === null) continue;
     const old = map.get(k);
+    if (!old && map.size >= MAX_TABLE_ROWS) {
+      if (addLimit(s, op.table, `A tela mostra no máximo ${MAX_TABLE_ROWS} linhas desta tabela.`)) dirty.add('limits');
+      continue;
+    }
     map.set(k, old ? { ...old, ...row } : { ...row });
+    stamps.set(k, ++s.stampSeq);
   }
-  for (const k of op.remove || []) map.delete(String(k));
+  for (const k of op.remove || []) {
+    map.delete(String(k));
+    stamps.delete(String(k));
+  }
   dirty.add(`table:${op.table}`);
 }
 
 function clearTarget(s, target, dirty) {
   if (target === '*') {
     s.tables.forEach((map) => map.clear());
+    s.stamps.clear();
     s.log = [];
     dirty.add('*');
   } else if (target === 'log') {
@@ -119,6 +159,7 @@ function clearTarget(s, target, dirty) {
     dirty.add('log');
   } else if (s.tables.has(target)) {
     s.tables.get(target).clear();
+    s.stamps.delete(target);
     dirty.add(`table:${target}`);
   }
 }
@@ -140,7 +181,7 @@ export function applyOp(s, op) {
       dirty.add('status');
       break;
     case 'set':
-      s.values = { ...s.values, ...(op.values || {}) };
+      s.values = plain(s.values, op.values);
       dirty.add('values');
       break;
     case 'rows':
@@ -173,8 +214,7 @@ export function applyOp(s, op) {
       dirty.add('status');
       break;
     case 'limit':
-      s.limits.push({ target: op.target, message: String(op.message || '') });
-      dirty.add('limits');
+      if (addLimit(s, op.target, String(op.message || ''))) dirty.add('limits');
       break;
     default:
       break;
@@ -197,6 +237,29 @@ export function applyEvent(s, data) {
   for (const op of data.ops || []) applyOp(s, op).forEach((k) => dirty.add(k));
   s.seq = to;
   return { outcome: 'applied', dirty };
+}
+
+// Linhas para desenhar sem copiar a tabela inteira: sem filtro e na ordem original só percorre até `cap`.
+// recent: linhas mais recentemente atualizadas primeiro (útil para acompanhar um lote em andamento).
+export function visibleRows(s, tableId, columns, { query = '', cap, recent = false }) {
+  const map = s.tables.get(tableId);
+  if (!map) return { rows: [], total: 0, matched: 0 };
+  const q = String(query).trim().toLowerCase();
+  if (!q && !recent) {
+    const rows = [];
+    for (const row of map.values()) {
+      if (rows.length >= cap) break;
+      rows.push(row);
+    }
+    return { rows, total: map.size, matched: map.size };
+  }
+  const matched = [];
+  for (const entry of map) if (!q || hayOf(entry[1], columns).includes(q)) matched.push(entry);
+  if (recent) {
+    const st = s.stamps.get(tableId) || new Map();
+    matched.sort((a, b) => (st.get(b[0]) || 0) - (st.get(a[0]) || 0));
+  }
+  return { rows: matched.slice(0, cap).map((e) => e[1]), total: map.size, matched: matched.length };
 }
 
 export const rowsOf = (s, tableId) => (s.tables.has(tableId) ? [...s.tables.get(tableId).values()] : []);

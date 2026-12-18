@@ -107,8 +107,20 @@ async function uploadFile(botId, file) {
 // envia arquivos; devolve os args, ou null se a confirmação foi recusada. Lança Error com texto para o operador.
 export function buildFields(botId, defs) {
   const items = (defs || []).map((def) => ({ def, control: buildControl(def) }));
+  // Data com padrão "hoje": se o operador não mexeu, vale o dia de agora (a tela pode ter ficado aberta
+  // desde ontem). Quando ele escolhe uma data, a escolha é respeitada.
+  const untouched = new Set(items.filter(({ def }) => def.type === 'date' && def.default === 'today').map(({ control }) => control));
+  items.forEach(({ control }) => control.addEventListener('input', () => untouched.delete(control)));
+  const refreshToday = () => {
+    for (const { def, control } of items) {
+      if (!untouched.has(control)) continue;
+      control.value = resolveDate('today');
+      control.max = resolveDate(def.max_date) || '';
+    }
+  };
   const el = h('div', { class: 'form-grid' }, items.map(({ def, control }) => wrapControl(def, control)));
   const collect = async (beforeUpload) => {
+    refreshToday();
     const values = items.map(({ def, control }) => [def, readValue(def, control)]);
     if (beforeUpload && !(await beforeUpload())) return null;
     const args = {};
@@ -122,7 +134,10 @@ export function buildFields(botId, defs) {
     for (const { def, control } of items) {
       if (def.type === 'file') control.value = '';
       else if (def.type === 'checkbox') control.checked = Boolean(def.default);
-      else if (def.type !== 'date') control.value = def.default ?? '';
+      else if (def.type === 'date') {
+        control.value = resolveDate(def.default) || '';
+        if (def.default === 'today') untouched.add(control);
+      } else control.value = def.default ?? '';
     }
   };
   return { el, collect, reset, count: items.length };
@@ -148,7 +163,12 @@ export async function submitAction(botId, action, form) {
   return { done: true };
 }
 
+const openDialogs = new Set(); // "bot/ação": um modal por ação; clicar de novo não empilha outro
+
 function actionDialog(botId, action) {
+  const key = `${botId}/${action.id}`;
+  if (openDialogs.has(key)) return;
+  openDialogs.add(key);
   const form = buildFields(botId, action.fields);
   const errorEl = h('p', { class: 'error-text', role: 'alert', hidden: true });
   const submit = h('button', { class: `btn ${action.style === 'danger' ? 'btn-danger' : 'btn-primary'}`, type: 'submit', text: action.label });
@@ -166,7 +186,7 @@ function actionDialog(botId, action) {
     }
   } }, form.el, errorEl,
   h('div', { class: 'actions end' }, h('button', { class: 'btn', type: 'button', text: 'Cancelar', onclick: () => modal.close() }), submit));
-  modal = openModal({ title: action.label, content: body });
+  modal = openModal({ title: action.label, content: body, onClose: () => openDialogs.delete(key) });
 }
 
 // Ação clicada na barra ou num botão: com campos (e sem inline) abre o modal; sem campos confirma e envia.

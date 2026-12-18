@@ -4,7 +4,8 @@ import { api } from '../api.js';
 import { state, setBots } from '../state.js';
 import * as panels from '../panels.js';
 import { fmtInt, fmtPct, fmtMinutes } from '../format.js';
-import { pageHeader, loadingState, errorState, emptyState, statusPill, gainBadge, timeEl, attempt, field } from '../ui.js';
+import { pageHeader, loadingState, errorState, emptyState, statusPill, gainBadge, timeEl, attempt, field, toast } from '../ui.js';
+import { describeError } from '../panel-fields.js';
 
 const MAX_TIMEOUT_S = 604800; // 7 dias; 0 = sem limite
 const RELOAD_DEBOUNCE_MS = 800;
@@ -67,12 +68,22 @@ function botCard(initial, reload) {
     await reload();
   };
   // Bot com painel: iniciar abre (ou foca) a aba dele e a sessão nasce lá dentro.
+  // Se o início falha (ex.: 422 de configuração obrigatória), mostra o motivo e não deixa aba vazia.
   const startWithPanel = async () => {
     [btnStart, btnStop, btnRestart].forEach((b) => (b.disabled = true));
+    const wasOpen = panels.isOpen(bot.id);
     panels.open(bot.id);
-    const ok = await attempt(() => panels.startSession(bot.id), `${bot.name} iniciado.`);
-    if (ok !== undefined) location.hash = `#/bot?id=${encodeURIComponent(bot.id)}`;
-    await reload();
+    try {
+      await panels.startSession(bot.id);
+      toast(`${bot.name} iniciado.`, 'success');
+      location.hash = `#/bot?id=${encodeURIComponent(bot.id)}`;
+    } catch (err) {
+      toast(describeError(err), 'error');
+      if (!wasOpen && !panels.hasPanel(bot.id)) await panels.close(bot.id);
+    } finally {
+      update(bot);
+      await reload();
+    }
   };
   btnStart.addEventListener('click', bot.ui ? startWithPanel : act('start', `${bot.name} iniciado.`));
   btnStop.addEventListener('click', act('stop', `${bot.name} parado.`));
