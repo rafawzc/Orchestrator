@@ -465,15 +465,16 @@ Saem as hotkeys F1/F2/F3/F10/F11, os `MsgBox` e o arquivo de status em `Document
   "ui": {
     "actions": [
       {"id":"abrir_chrome","label":"Abrir Chrome","when":["idle","done","error"]},
-      {"id":"iniciar","label":"Iniciar","style":"primary","when":["idle","done"],
+      {"id":"iniciar","label":"Iniciar","style":"primary","inline":true,"when":["idle","done"],
        "fields":[
          {"id":"data","type":"date","label":"Data dos pagamentos","default":"today","max_date":"today","required":true},
          {"id":"arquivo","type":"file","label":"Planilha","accept":[".csv"],"required":true}]},
       {"id":"pausar","label":"Pausar","when":["running"]},
       {"id":"continuar","label":"Continuar","when":["paused"]}
     ],
-    "toolbar": ["abrir_chrome","iniciar","pausar","continuar"],
+    "toolbar": ["abrir_chrome","pausar","continuar"],
     "widgets": [
+      {"id":"execucao","type":"actions","label":"Nova pesquisa","actions":["iniciar"]},
       {"id":"estado","type":"status"},
       {"id":"contagem","type":"stats","items":[
         {"id":"pix","label":"PIX","tone":"ok"},{"id":"site","label":"Site","tone":"info"},{"id":"sem_pag","label":"Sem pagamento","tone":"warn"},
@@ -485,6 +486,10 @@ Saem as hotkeys F1/F2/F3/F10/F11, os `MsgBox` e o arquivo de status em `Document
   }
 }
 ```
+A data e a planilha ficam sempre visíveis no topo da aba (ação `inline` no widget `execucao`): o
+campo `date` mostra o calendário nativo, já preenchido com hoje (como o `MonthCal` atual), e não
+aceita data futura. Substitui a janela `Application.EscolherDataAlvo()`.
+
 Resultado: colunas `ficha` e `tipo` (`status_column:"tipo"`). "Copiar" sem cabeçalho reproduz o
 `FICHA<TAB>TIPO` de hoje; "Copiar por status" separa PIX, SITE e SEM PAG.
 
