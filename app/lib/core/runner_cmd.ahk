@@ -3,7 +3,7 @@
 ; Montagem da linha de comando dos bots e calculo de ganho (parte do Runner).
 
 class RunnerError extends Error {
-    ; kind: "unknown", "already", "not_running", "shutting", "timeout" ou "infra".
+    ; kind: "unknown", "already", "not_running", "shutting", "timeout", "infra", "no_stdin", "too_large" ou "queue_full".
     __New(kind, msg) {
         super.__New(msg)
         this.kind := kind

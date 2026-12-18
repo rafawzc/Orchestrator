@@ -31,16 +31,32 @@ class AppContext {
         this.catalog := Catalog(this.cfg)
         this.runner := Runner(this.cfg, this.store, this.pub, (id) => this.catalog.Lookup(id))
         this.runner.Logf := (t) => this.Log(t)
-        this.panelSend := 0      ; (botId, cmd, args) => bool: entrega um comando ao stdin do bot (passo 2)
+        this.cmdPending := Map()  ; botId -> {execId, id}: acao do operador esperando ACK (uma por bot)
+        this.panelSend := (botId, cmd, args) => this.SendToBot(botId, cmd, args)   ; nunca bloqueia; false se a fila encheu
+        this.panelKill := (botId) => this.runner.ForceStop(botId)
+        this.runner.ConfigFor := (botId) => this.configFor(botId)
         this.panels := PanelStore(this.pub)
         this.panels.Sender := (botId, cmd, args) => IsObject(this.panelSend) ? (this.panelSend)(botId, cmd, args) : false
+        this.panels.Kill := (botId) => IsObject(this.panelKill) ? (this.panelKill)(botId) : false
         this.panels.Warn := (botId, execId, text) => this.runner.LogRun(Map("bot_id", botId, "id", execId), "WARN", text)
         this.panels.Logf := (t) => this.Log(t)
-        this.panels.Kill := (botId) => this.runner.Stop(botId)
         this.runner.panels := this.panels
         this.chains := Chains(this.cfg, this.store, this.runner, this.pub, (id) => IsObject(this.catalog.Lookup(id)), (id) => this.catalog.HasUi(id))
         this.lastPrune := Tempo.Epoch()
         this.lastDiscovery := Tempo.Epoch()
+    }
+
+    ; Valores de configuracao entregues ao bot na primeira linha do stdin (passo 4 preenche).
+    configFor(botId) => Map()
+
+    SendToBot(botId, cmd, args) {
+        try {
+            this.runner.Send(botId, cmd, "", args)
+            return true
+        } catch as e {
+            this.Log("painel: comando " cmd " não enviado (" (e is RunnerError ? e.kind : "erro") ")")
+        }
+        return false
     }
 
     Log(text) {
@@ -75,8 +91,8 @@ class AppContext {
     Shutdown() {
         this.chains.Close()
         this.runner.StopAll()
-        if !WaitFor(() => this.runner.runs.Count = 0, 8000)
-            this.Log("encerramento: " this.runner.runs.Count " execução(ões) ainda ativa(s) após 8 s")
+        if !WaitFor(() => this.runner.runs.Count = 0, Runner.ShutdownGraceMs + Runner.StopGraceMs + 2000)
+            this.Log("encerramento: " this.runner.runs.Count " execução(ões) ainda ativa(s) no prazo")
         this.store.Close()
     }
 }

@@ -83,6 +83,12 @@ class BotRoutes {
                 return Router.Err(409, "O bot já está em execução.")
             case "not_running":
                 return Router.Err(409, "O bot não está em execução.")
+            case "no_stdin":
+                return Router.Err(409, "Este bot não aceita comandos.")
+            case "too_large":
+                return Router.Err(413, "Comando grande demais.")
+            case "queue_full":
+                return Router.Err(503, "A fila de comandos do bot está cheia; tente de novo.")
             case "shutting":
                 return Router.Err(503, "O orquestrador está encerrando.")
             case "timeout":
