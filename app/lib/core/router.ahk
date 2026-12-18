@@ -29,6 +29,7 @@ class Router {
             ["PUT", "^/api/system/settings$", (c, r) => SystemRoutes.Settings(c, r)],
             ["POST", "^/api/shutdown$", (c, r) => SystemRoutes.Shutdown(c, r)],
             ["POST", "^/api/window/hide$", (c, r) => SystemRoutes.Hide(c, r)],
+            ["POST", "^/api/clipboard$", (c, r) => SystemRoutes.Clipboard(c, r)],
             ["GET", "^/api/window/theme$", (c, r) => SystemRoutes.GetTheme(c, r)],
             ["PUT", "^/api/window/theme$", (c, r) => SystemRoutes.SetTheme(c, r)],
             ["GET", "^/api/bots$", (c, r) => BotRoutes.List(c, r)],
