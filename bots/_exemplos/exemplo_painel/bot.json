@@ -1,0 +1,47 @@
+{
+  "id": "exemplo_painel",
+  "name": "Exemplo de Painel",
+  "description": "Simula lotes com dados inventados para mostrar o painel: tabela ao vivo, estatisticas, progresso, log, confirmacao e resultado para copiar.",
+  "entry": "bot.ahk",
+  "type": "ahk",
+  "minutes_per_item": 1,
+  "ui": {
+    "idle_timeout_minutes": 30,
+    "actions": [
+      {"id": "iniciar", "label": "Iniciar", "style": "primary", "when": ["idle", "done", "error"],
+       "fields": [
+         {"id": "lotes", "type": "number", "label": "Quantidade de lotes", "min": 1, "max": 5, "integer": true, "default": 2, "required": true}
+       ]},
+      {"id": "pausar", "label": "Pausar", "when": ["running"]},
+      {"id": "continuar", "label": "Continuar", "when": ["paused"]},
+      {"id": "parar", "label": "Parar", "style": "danger", "when": ["running", "paused"], "confirm": "Parar o lote atual?"},
+      {"id": "limpar", "label": "Limpar tabela", "when": ["idle", "done", "error"]}
+    ],
+    "toolbar": ["iniciar", "pausar", "continuar", "parar", "limpar"],
+    "widgets": [
+      {"id": "estado", "type": "status"},
+      {"id": "resumo", "type": "stats", "items": [
+        {"id": "total", "label": "Total"},
+        {"id": "processados", "label": "Processados", "tone": "ok"},
+        {"id": "falhas", "label": "Falhas", "tone": "error"}
+      ]},
+      {"id": "progresso", "type": "progress", "label": "Andamento"},
+      {"id": "dica", "type": "text", "label": "Dica"},
+      {"id": "fila", "type": "table", "label": "Itens do lote", "key": "codigo", "max_rows": 500, "filter": true, "columns": [
+        {"id": "codigo", "label": "Codigo", "width": 100},
+        {"id": "nome", "label": "Nome", "width": 200},
+        {"id": "valor", "label": "Valor", "format": "money"},
+        {"id": "status", "label": "Status", "width": 110, "tones": {"ok": "ok", "falha": "error", "pendente": "neutral"}}
+      ]},
+      {"id": "log", "type": "log", "max_lines": 200, "filter": true}
+    ],
+    "results": {"label": "Ver resultados", "copy_header_default": true}
+  },
+  "settings": {
+    "fields": [
+      {"id": "atraso_ms", "type": "number", "label": "Atraso por item (ms)", "help": "Simula o tempo de trabalho de cada item.", "min": 50, "max": 5000, "integer": true, "default": 300},
+      {"id": "prefixo", "type": "text", "label": "Prefixo do codigo", "max_length": 10, "default": "EX"},
+      {"id": "falhar_a_cada", "type": "number", "label": "Simular falha a cada N itens (0 = nunca)", "min": 0, "max": 100, "integer": true, "default": 7}
+    ]
+  }
+}

@@ -1,4 +1,5 @@
 from __future__ import annotations
+# Protocolo 1 (somente stdout). O painel do protocolo 2 existe so no SDK AutoHotkey.
 
 import json
 import os

@@ -2,8 +2,11 @@
 import { h, replace, debounce } from '../dom.js';
 import { api } from '../api.js';
 import { state, setBots } from '../state.js';
+import * as panels from '../panels.js';
 import { fmtInt, fmtPct, fmtMinutes } from '../format.js';
-import { pageHeader, loadingState, errorState, emptyState, statusPill, gainBadge, timeEl, attempt, field } from '../ui.js';
+import { pageHeader, loadingState, errorState, emptyState, statusPill, gainBadge, timeEl, attempt, field, toast } from '../ui.js';
+import { describeError } from '../panel-fields.js';
+import { openBotSettings, configBlocksStart, startRejected } from '../settings-form.js';
 
 const MAX_TIMEOUT_S = 604800; // 7 dias; 0 = sem limite
 const RELOAD_DEBOUNCE_MS = 800;
@@ -57,15 +60,45 @@ function botCard(initial, reload) {
   const btnStop = h('button', { class: 'btn', type: 'button', text: 'Parar' });
   const btnRestart = h('button', { class: 'btn', type: 'button', text: 'Reiniciar' });
   const btnGain = h('button', { class: 'btn btn-ghost', type: 'button', 'aria-expanded': 'false', text: 'Ganho' });
+  const btnSettings = h('button', { class: 'btn', type: 'button', text: 'Configurações', hidden: true });
+  const pendingHint = h('p', { class: 'tag tag-estimado card-pending', role: 'status', text: 'Configuração pendente', hidden: true });
   const panelHost = h('div', { hidden: true });
   let panelBuilt = false;
 
+  const afterSaved = () => reload();
+  btnSettings.addEventListener('click', () => openBotSettings(bot, afterSaved));
+
   const act = (action, msg) => async () => {
+    if (action === 'start' && configBlocksStart(bot, afterSaved)) return;
     [btnStart, btnStop, btnRestart].forEach((b) => (b.disabled = true));
-    await attempt(() => api.botAction(bot.id, action), msg);
+    try {
+      await api.botAction(bot.id, action);
+      toast(msg, 'success');
+    } catch (err) {
+      if (!(action === 'start' && startRejected(bot, err, afterSaved))) toast(err.message || 'Algo deu errado.', 'error');
+    }
     await reload();
   };
-  btnStart.addEventListener('click', act('start', `${bot.name} iniciado.`));
+  // Bot com painel: iniciar abre (ou foca) a aba dele e a sessão nasce lá dentro.
+  // Se o início falha (ex.: 422 de configuração obrigatória), mostra o motivo e não deixa aba vazia.
+  const startWithPanel = async () => {
+    if (configBlocksStart(bot, afterSaved)) return;
+    [btnStart, btnStop, btnRestart].forEach((b) => (b.disabled = true));
+    const wasOpen = panels.isOpen(bot.id);
+    panels.open(bot.id);
+    try {
+      await panels.startSession(bot.id);
+      toast(`${bot.name} iniciado.`, 'success');
+      location.hash = `#/bot?id=${encodeURIComponent(bot.id)}`;
+    } catch (err) {
+      if (!startRejected(bot, err, afterSaved)) toast(describeError(err), 'error');
+      if (!wasOpen && !panels.hasPanel(bot.id)) await panels.close(bot.id);
+    } finally {
+      update(bot);
+      await reload();
+    }
+  };
+  btnStart.addEventListener('click', bot.ui ? startWithPanel : act('start', `${bot.name} iniciado.`));
   btnStop.addEventListener('click', act('stop', `${bot.name} parado.`));
   btnRestart.addEventListener('click', act('restart', `${bot.name} reiniciado.`));
   btnGain.addEventListener('click', () => {
@@ -94,6 +127,8 @@ function botCard(initial, reload) {
     btnStart.disabled = bot.running;
     btnStop.disabled = !bot.running;
     btnRestart.disabled = false;
+    btnSettings.hidden = !bot.has_settings;
+    pendingHint.hidden = !(bot.has_settings && (bot.config_missing || []).length);
   }
   update(bot);
 
@@ -103,8 +138,10 @@ function botCard(initial, reload) {
       statusHost),
     bot.description ? h('p', { class: 'muted bot-desc', text: bot.description }) : null,
     liveHost,
+    pendingHint,
     metrics,
-    h('div', { class: 'actions' }, btnStart, btnStop, btnRestart, btnGain,
+    h('div', { class: 'actions' }, btnStart, btnStop, btnRestart,
+      bot.ui ? h('a', { class: 'btn', href: `#/bot?id=${encodeURIComponent(bot.id)}`, text: 'Abrir painel' }) : null, btnSettings, btnGain,
       h('a', { class: 'btn btn-ghost', href: `#/logs?bot=${encodeURIComponent(bot.id)}`, text: 'Logs' })),
     panelHost);
   card.classList.toggle('is-running', bot.running);

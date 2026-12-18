@@ -10,33 +10,37 @@ class Proc {
     static STARTF_USESTDHANDLES := 0x100
     static JOB_LIMIT_KILL_ON_CLOSE := 0x2000
     static JOB_EXTENDED_INFO_CLASS := 9
+    static StdinPipeBytes := 65536
+    static StdinChunk := 16384
 
     hProcess := 0
     hJob := 0
     hRead := 0
+    hStdin := 0
     pid := 0
     jobError := ""
     eof := false
 
     ; Inicia argv (lista) em cwd com o ambiente atual mais envExtra (Map). Fica suspenso
     ; ate entrar no Job Object e so entao e retomado. Lanca Error se nao conseguir iniciar.
-    static Spawn(argv, cwd, envExtra) {
+    static Spawn(argv, cwd, envExtra, withStdin := false) {
         if (A_PtrSize != 8)
             throw Error("somente AutoHotkey 64 bits")
         p := Proc()
-        sa := Buffer(24, 0)
-        NumPut("UInt", 24, sa, 0)
-        NumPut("Int", 1, sa, 16)
-        hRead := 0
-        hWrite := 0
-        if !DllCall("CreatePipe", "ptr*", &hRead, "ptr*", &hWrite, "ptr", sa, "uint", 1 << 20)
-            throw OSError(A_LastError, "CreatePipe")
-        DllCall("SetHandleInformation", "ptr", hRead, "uint", 1, "uint", 0)  ; leitura nao herdavel
+        outPipe := Proc.MakePipe(true, 1 << 20)
+        try {
+            inPipe := withStdin ? Proc.MakePipe(false, Proc.StdinPipeBytes) : ""
+        } catch as e {
+            Proc.CloseAll(outPipe)
+            throw e
+        }
         si := Buffer(104, 0)
         NumPut("UInt", 104, si, 0)
         NumPut("UInt", Proc.STARTF_USESTDHANDLES, si, 60)
-        NumPut("Ptr", hWrite, si, 88)
-        NumPut("Ptr", hWrite, si, 96)
+        hNul := IsObject(inPipe) ? 0 : Proc.OpenNul()  ; bot de protocolo 1: stdin e o dispositivo NUL
+        NumPut("Ptr", IsObject(inPipe) ? inPipe[2] : hNul, si, 80)  ; hStdInput
+        NumPut("Ptr", outPipe[2], si, 88)
+        NumPut("Ptr", outPipe[2], si, 96)
         pi := Buffer(24, 0)
         cmd := Proc.CommandLine(argv)
         cmdBuf := Buffer((StrLen(cmd) + 1) * 2, 0)
@@ -46,15 +50,22 @@ class Proc {
         ok := DllCall("CreateProcessW", "ptr", 0, "ptr", cmdBuf, "ptr", 0, "ptr", 0, "int", 1, "uint", flags,
             "ptr", env, "wstr", cwd, "ptr", si, "ptr", pi)
         err := A_LastError
-        DllCall("CloseHandle", "ptr", hWrite)  ; sem a ponta de escrita aqui, o fim do processo vira EOF
+        DllCall("CloseHandle", "ptr", outPipe[2])  ; sem a ponta de escrita aqui, o fim do processo vira EOF
+        if IsObject(inPipe)
+            DllCall("CloseHandle", "ptr", inPipe[2])
+        if hNul
+            DllCall("CloseHandle", "ptr", hNul)
         if !ok {
-            DllCall("CloseHandle", "ptr", hRead)
+            Proc.CloseAll(outPipe, 1)
+            if IsObject(inPipe)
+                Proc.CloseAll(inPipe, 1)
             throw OSError(err, "CreateProcessW")
         }
         p.hProcess := NumGet(pi, 0, "Ptr")
         hThread := NumGet(pi, A_PtrSize, "Ptr")
         p.pid := NumGet(pi, 2 * A_PtrSize, "UInt")
-        p.hRead := hRead
+        p.hRead := outPipe[1]
+        p.hStdin := IsObject(inPipe) ? inPipe[1] : 0
         p.AssignJob()
         resumed := DllCall("ResumeThread", "ptr", hThread, "uint")
         DllCall("CloseHandle", "ptr", hThread)
@@ -64,6 +75,46 @@ class Proc {
             throw Error("não foi possível retomar o processo")
         }
         return p
+    }
+
+    ; Abre "NUL" para leitura, herdavel. Devolve 0 se nao conseguir (o filho fica sem stdin valido, como antes).
+    static OpenNul() {
+        sa := Buffer(24, 0)
+        NumPut("UInt", 24, sa, 0)
+        NumPut("Int", 1, sa, 16)
+        h := DllCall("CreateFileW", "wstr", "NUL", "uint", 0x80000000, "uint", 3, "ptr", sa, "uint", 3, "uint", 0, "ptr", 0, "ptr")
+        return h = -1 ? 0 : h
+    }
+
+    ; Pipe anonimo [ponta do host, ponta do filho]. A ponta do host nao e herdavel; a de escrita do host
+    ; (stdin do bot) fica em modo nao bloqueante (PIPE_NOWAIT) para o host nunca travar.
+    static MakePipe(hostReads, size) {
+        sa := Buffer(24, 0)
+        NumPut("UInt", 24, sa, 0)
+        NumPut("Int", 1, sa, 16)
+        hRead := 0
+        hWrite := 0
+        if !DllCall("CreatePipe", "ptr*", &hRead, "ptr*", &hWrite, "ptr", sa, "uint", size)
+            throw OSError(A_LastError, "CreatePipe")
+        pipe := hostReads ? [hRead, hWrite] : [hWrite, hRead]
+        DllCall("SetHandleInformation", "ptr", pipe[1], "uint", 1, "uint", 0)
+        if hostReads
+            return pipe
+        mode := 1  ; PIPE_NOWAIT
+        if !DllCall("SetNamedPipeHandleState", "ptr", pipe[1], "uint*", &mode, "ptr", 0, "ptr", 0) {
+            err := A_LastError
+            Proc.CloseAll(pipe)
+            throw OSError(err, "SetNamedPipeHandleState")
+        }
+        return pipe
+    }
+
+    ; Fecha as pontas de um pipe (so a do host se hostOnly).
+    static CloseAll(pipe, hostOnly := 0) {
+        for i, h in pipe {
+            if (h && !(hostOnly && i = 2))
+                DllCall("CloseHandle", "ptr", h)
+        }
     }
 
     ; Um Job por execucao com KILL_ON_JOB_CLOSE: se o orquestrador cair, todos os bots morrem.
@@ -177,6 +228,24 @@ class Proc {
         return got
     }
 
+    ; Escreve ate len bytes de buf (a partir de off) no stdin do bot sem bloquear. Devolve quantos entraram
+    ; (0 se o pipe esta cheio) ou -1 se o stdin esta fechado ou o bot nao le mais.
+    WriteStdin(buf, off, len) {
+        if !this.hStdin
+            return -1
+        wrote := 0
+        if !DllCall("WriteFile", "ptr", this.hStdin, "ptr", buf.Ptr + off, "uint", Min(len, Proc.StdinChunk), "uint*", &wrote, "ptr", 0)
+            return -1
+        return wrote
+    }
+
+    CloseStdin() {
+        if this.hStdin {
+            DllCall("CloseHandle", "ptr", this.hStdin)
+            this.hStdin := 0
+        }
+    }
+
     Alive() => DllCall("WaitForSingleObject", "ptr", this.hProcess, "uint", 0, "uint") = 0x102
 
     ExitCode() {
@@ -209,7 +278,7 @@ class Proc {
     }
 
     Close() {
-        for prop in ["hRead", "hJob", "hProcess"] {
+        for prop in ["hStdin", "hRead", "hJob", "hProcess"] {
             if this.%prop% {
                 DllCall("CloseHandle", "ptr", this.%prop%)
                 this.%prop% := 0
