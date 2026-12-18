@@ -1,0 +1,12 @@
+Instalador do AutoHotkey v2
+===========================
+
+Coloque nesta pasta o instalador oficial do AutoHotkey v2, por exemplo
+AutoHotkey_2.0.34_setup.exe, baixado de https://www.autohotkey.com/.
+
+O "Abrir Orchestrator.vbs" usa este instalador quando o AutoHotkey não está
+instalado na máquina. Escolha "Current user" (só para o usuário atual) na
+instalação: assim não é preciso ser administrador.
+
+O instalador não vai para o repositório porque é um binário de terceiros.
+Na pasta que você entrega para a equipe, deixe-o aqui.

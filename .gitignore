@@ -1,0 +1,55 @@
+# ---------------------------------------------------------------
+# Repositório PÚBLICO: nada de dado pessoal, credencial ou bot real.
+# ---------------------------------------------------------------
+
+# Dados, logs e pastas de troca em tempo de execução (podem conter dados pessoais)
+data/
+logs/
+handoff/
+*.log
+
+# Bots reais ficam só na máquina (credenciais, regras internas, dados de clientes).
+# Sobem apenas o SDK, o bot de exemplo e o LEIA-ME.
+bots/*
+!bots/_sdk/
+!bots/_exemplos/
+!bots/LEIA-ME.txt
+
+# Segredos em qualquer lugar
+**/.env
+**/.env.*
+**/*credenciais*
+**/*credentials*
+**/*.ini
+**/*.pem
+**/*.key
+**/*.pfx
+
+# Planilhas e documentos (podem conter dados de clientes)
+*.csv
+*.xlsx
+*.xls
+*.pdf
+*.db
+*.db-*
+*.sqlite
+
+# Legado Python (referência local; contém banco com dados pessoais)
+_legado_python/
+
+# Binários: o .exe da versão Go é recompilado a partir de _versao_go/src;
+# o instalador do AutoHotkey é baixado do site oficial (ver tools/ahk/LEIA-ME.txt).
+*.exe
+!app/lib/vendor/**/*.dll
+
+# Perfil/cache do WebView2 e artefatos de desenvolvimento
+app/_spike/
+*.tmp
+*.corrompido
+
+# Lixo de sistema
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+desktop.ini

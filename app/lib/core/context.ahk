@@ -1,0 +1,69 @@
+#Requires AutoHotkey v2.0
+#Include "%A_LineFile%\..\util.ahk"
+#Include "%A_LineFile%\..\config.ahk"
+#Include "%A_LineFile%\..\store.ahk"
+#Include "%A_LineFile%\..\discovery.ahk"
+#Include "%A_LineFile%\..\runner.ahk"
+#Include "%A_LineFile%\..\chains.ahk"
+#Include "%A_LineFile%\..\handoff.ahk"
+#Include "%A_LineFile%\..\applog.ahk"
+#Include "%A_LineFile%\..\uiprefs.ahk"
+; Tudo o que o roteador precisa, montado em um unico lugar.
+
+class AppContext {
+    static Version := "3.0.0"
+
+    ; root: pasta do projeto. pub: objeto com Publish(kind, data) (a ponte com a interface).
+    __New(root, pub := "", opts := "") {
+        this.cfg := Config.Load(root)
+        this.pub := IsObject(pub) ? pub : NullPublisher()
+        this.startedAt := Tempo.Epoch()
+        this.webview2Version := ""
+        this.shutdownFn := 0     ; chamado (depois da resposta) por POST /api/shutdown
+        this.hideFn := 0         ; chamado por POST /api/window/hide
+        this.themeFn := 0        ; chamado por PUT /api/window/theme com (escuro: true/false)
+        this.uiTheme := UiPrefs.LoadTheme(this.cfg.DataDir)
+        this.Logf := 0
+        detailTtl := this.cfg.DetailRetentionSec
+        this.store := Store({ dir: this.cfg.DataDir, detailTtlSec: detailTtl, statsDays: this.cfg.AggregateRetentionDays,
+            logf: (t) => this.Log(t) })
+        this.catalog := Catalog(this.cfg)
+        this.runner := Runner(this.cfg, this.store, this.pub, (id) => this.catalog.Lookup(id))
+        this.runner.Logf := (t) => this.Log(t)
+        this.chains := Chains(this.cfg, this.store, this.runner, this.pub, (id) => IsObject(this.catalog.Lookup(id)))
+        this.lastPrune := Tempo.Epoch()
+        this.lastDiscovery := Tempo.Epoch()
+    }
+
+    Log(text) {
+        if this.Logf
+            (this.Logf)(text)
+    }
+
+    ; Limpeza ao iniciar e a cada 15 min; redescoberta de bots no intervalo configurado.
+    Maintenance() {
+        now := Tempo.Epoch()
+        if (now - this.lastDiscovery >= this.cfg.DiscoveryIntervalSec) {
+            this.lastDiscovery := now
+            this.catalog.Refresh()
+        }
+        if (now - this.lastPrune >= 900)
+            this.PruneNow()
+    }
+
+    PruneNow() {
+        this.lastPrune := Tempo.Epoch()
+        this.store.Prune()
+        AppLog.Prune(this.cfg.DataDir, Tempo.Epoch())
+        Handoff.Prune(this.cfg.HandoffDir, this.cfg.DetailRetentionSec, this.cfg.InboxRetentionSec, Tempo.Epoch())
+    }
+
+    ; Para tudo e grava os dados (ao encerrar).
+    Shutdown() {
+        this.chains.Close()
+        this.runner.StopAll()
+        if !WaitFor(() => this.runner.runs.Count = 0, 8000)
+            this.Log("encerramento: " this.runner.runs.Count " execução(ões) ainda ativa(s) após 8 s")
+        this.store.Close()
+    }
+}

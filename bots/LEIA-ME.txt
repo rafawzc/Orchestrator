@@ -1,0 +1,78 @@
+BOTS DO ORQUESTRADOR
+====================
+
+O orquestrador (aberto por "Abrir Orchestrator.vbs", com duplo clique) descobre sozinho cada subpasta de bots/ que
+tenha um bot.json. Pastas que comecam com "_" (como _sdk e _exemplos) sao
+ignoradas.
+
+COMO CADASTRAR UM BOT
+---------------------
+1. Crie bots/<nome_do_bot>/ com o script AutoHotkey v2 e um bot.json.
+   Para comecar, copie bots/_exemplos/exemplo_bot para bots/exemplo_bot
+   e ajuste a linha #Include do bot.ahk para "..\_sdk\orchestrator_sdk.ahk".
+2. Em ate 30 segundos o bot aparece na tela Bots.
+
+bot.json
+--------
+  id                       identificador unico (sem espacos)
+  name                     nome exibido
+  description              descricao curta
+  entry                    script principal (ex.: bot.ahk)
+  type                     "ahk"
+  estimated_minutes_saved  minutos poupados por execucao com sucesso (estimado)
+  minutes_per_item         minutos poupados por item processado (medido)
+  timeout_seconds          tempo maximo em segundos; 0 = sem limite (maximo 604800,
+                           7 dias); depois disso o bot e encerrado
+  close_on_done            true = o orquestrador fecha o bot ao receber OrchDone
+  command                  (opcional) comando completo, no lugar de entry/type
+
+PROTOCOLO (o SDK faz isso por voce)
+-----------------------------------
+O bot escreve linhas na saida padrao:
+  ORCH_LOG <NIVEL> <texto>        OrchInfo / OrchWarn / OrchError
+  ORCH_HEARTBEAT                  OrchHeartbeat()  (prova que esta vivo)
+  ORCH_ITEMS <n>                  OrchItems(n)
+  ORCH_ITEMS_FAILED <n>           OrchItemsFailed(n)
+  ORCH_DONE success|failed [msg]  OrchDone(ok, msg)
+  ORCH_STATE_SET {...}            OrchStateSet(chave, valor)
+                                  valor gravado como texto; o orquestrador
+                                  mascara dados pessoais e limita a 4 KB
+  (OrchItems/OrchItemsFailed ignoram valores negativos ou nao inteiros)
+Qualquer outra linha vira log. Use:
+  #Include "..\_sdk\orchestrator_sdk.ahk"
+
+GANHO REAL
+----------
+Ganho = itens processados x minutos_por_item. Chame OrchItems() a cada item
+concluido. Se o bot nao informa itens, vale estimated_minutes_saved por
+execucao com sucesso. Os minutos por item tambem podem ser ajustados na tela
+Bots -> Ganho, sem editar o bot.json.
+
+PASTAS DE ARQUIVOS (handoff)
+----------------------------
+Cada bot recebe handoff/<bot>/ com:
+  inbox/    arquivos a processar          OrchInputDir() / OrchInputFiles()
+  outbox/   resultados gerados            OrchOutputDir() / OrchWriteOutput()
+  done/     entradas ja processadas       OrchMarkDone(arquivo)
+  error/    entradas que falharam         OrchMarkError(arquivo)
+OrchWriteOutput grava de forma atomica (arquivo .parcial-* e depois renomeia),
+entao quem le a outbox nunca ve arquivo pela metade. Nenhuma dessas funcoes
+sobrescreve: se o nome ja existir, o arquivo ganha sufixo _1, _2... (ex.:
+resumo_1.txt). OrchWriteOutput(nome, texto, encoding := "UTF-8"): "UTF-8"
+grava com BOM (bom para Excel); use "UTF-8-RAW" para UTF-8 sem BOM.
+Fora do orquestrador o SDK usa subpastas ao lado do script.
+
+BOTS DE JANELA
+--------------
+Bots que ficam com janela aberta e nao terminam sozinhos DEVEM chamar
+OrchDone() ao concluir, senao o orquestrador acha que ainda estao rodando
+ate o timeout. Com close_on_done true ele fecha o processo em seguida.
+
+PRIVACIDADE
+-----------
+- Nao imprima dados pessoais (CPF, nome, telefone, e-mail, chave PIX,
+  valores de clientes). Logue so contagens e status.
+- O orquestrador mascara padroes sensiveis nos logs e apaga os detalhes
+  em 24 horas (resumos agregados ficam 7 dias).
+- Credenciais ficam em arquivos locais do bot (.env, credenciais.ini) que o
+  .gitignore ja protege. Nunca coloque senhas no bot.json.

@@ -1,0 +1,18 @@
+{
+  "porta": 8471,
+  "descoberta_intervalo_segundos": 30,
+  "timeout_padrao_segundos": 3600,
+  "tolerancia_heartbeat_segundos": 180,
+  "espera_apos_done_segundos": 3,
+  "minutos_poupados_padrao": 0,
+  "valor_hora_reais": 0,
+  "retencao_detalhes_horas": 24,
+  "retencao_inbox_dias": 7,
+  "retencao_resumo_dias": 7,
+  "ahk_caminhos": [
+    "C:\\Program Files\\AutoHotkey\\v2\\AutoHotkey64.exe",
+    "C:\\Program Files\\AutoHotkey\\v2\\AutoHotkey.exe",
+    "C:\\Program Files\\AutoHotkey\\AutoHotkey64.exe",
+    "C:\\Program Files\\AutoHotkey\\AutoHotkey.exe"
+  ]
+}

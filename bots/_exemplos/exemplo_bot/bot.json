@@ -1,0 +1,11 @@
+{
+  "id": "exemplo_bot",
+  "name": "Exemplo de Bot",
+  "description": "Le arquivos .txt da inbox, conta linhas e grava um resumo na outbox.",
+  "entry": "bot.ahk",
+  "type": "ahk",
+  "estimated_minutes_saved": 5,
+  "minutes_per_item": 2,
+  "timeout_seconds": 300,
+  "close_on_done": true
+}

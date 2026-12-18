@@ -1,0 +1,73 @@
+/* Orchestrator · tokens de design.
+   Direção: console de operações "dark luxury". Superfícies em camadas quase pretas com um
+   leve tom de verde, filetes finos no lugar de sombras pesadas e UM acento semântico, o verde
+   de ganho. O tema claro é um papel quente (não um dark invertido) com o mesmo verde, mais fundo.
+   light-dark() escolhe o valor conforme color-scheme; o botão de tema só troca data-theme. */
+:root {
+  color-scheme: light dark;
+
+  /* superfícies */
+  --bg: light-dark(#ece9e2, #07090a);
+  --surface: light-dark(#fbfaf7, #0e1113);
+  --surface-2: light-dark(#ffffff, #13171a);
+  --surface-3: light-dark(#f2efe8, #1a2024);
+  --inset: light-dark(#e7e3da, #0a0c0e);
+  --line: light-dark(rgb(26 38 32 / 11%), rgb(255 255 255 / 7%));
+  --line-strong: light-dark(rgb(26 38 32 / 22%), rgb(255 255 255 / 15%));
+  --hover: light-dark(rgb(26 38 32 / 5%), rgb(255 255 255 / 5%));
+
+  /* texto */
+  --text: light-dark(#14201a, #edf1ee);
+  --muted: light-dark(#4f5d56, #93a099);
+  --faint: light-dark(#667269, #74817a);
+
+  /* acento semântico: ganho */
+  --gain: light-dark(#0b7a4b, #3ddc97);
+  --gain-bright: light-dark(#0f9a60, #6ff0b8);
+  --gain-soft: light-dark(rgb(11 122 75 / 10%), rgb(61 220 151 / 11%));
+  --gain-line: light-dark(rgb(11 122 75 / 35%), rgb(61 220 151 / 34%));
+  --on-gain: light-dark(#ffffff, #04180e);
+
+  /* estados */
+  --info: light-dark(#1b5fc1, #6ab0ff);
+  --warn: light-dark(#8a5a00, #f0b44c);
+  --err: light-dark(#c4281c, #ff7468);
+  --focus: light-dark(#1b5fc1, #8cc4ff);
+  --on-solid: #ffffff;
+  --on-err: light-dark(#ffffff, #2a0805);
+
+  /* gráfico: medido = verde sólido; estimado = o mesmo verde hachurado */
+  --series-measured: var(--gain);
+  --series-estimated: light-dark(rgb(11 122 75 / 62%), rgb(61 220 151 / 62%));
+  --avg-line: light-dark(#8a5a00, #f0b44c);
+  --grid: light-dark(rgb(26 38 32 / 8%), rgb(255 255 255 / 6%));
+
+  /* terminal: sempre escuro, nos dois temas */
+  --term-bg: #080a0b;
+  --term-bar: #11161a;
+  --term-line: #1c2328;
+  --term-text: #cfd8d3;
+  --term-dim: #6c7a73;
+
+  /* tipografia: Segoe UI Variable para texto; Cascadia/Consolas para números e logs */
+  --font: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Mono", "Cascadia Code", Consolas, "SFMono-Regular", Menlo, "DejaVu Sans Mono", monospace;
+
+  /* forma e profundidade */
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 18px;
+  --sh-hi: light-dark(rgb(255 255 255 / 85%), rgb(255 255 255 / 5%));
+  --sh-lo: light-dark(rgb(30 40 34 / 9%), rgb(0 0 0 / 55%));
+  --sh-deep: light-dark(rgb(30 40 34 / 24%), rgb(0 0 0 / 85%));
+  --elev-1: 0 1px 2px var(--sh-lo);
+  --elev-2: 0 1px 0 var(--sh-hi) inset, 0 1px 2px var(--sh-lo), 0 18px 40px -24px var(--sh-deep);
+  --elev-pop: 0 1px 0 var(--sh-hi) inset, 0 28px 64px -16px var(--sh-deep);
+
+  /* movimento */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --dur: 160ms;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
