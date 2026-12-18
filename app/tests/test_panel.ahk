@@ -711,6 +711,14 @@ PanelAccounting() {
     env.ps.End("b1", 1, "success")
     AssertEq(env.ps.Delete("b1"), "ok")
     AssertEq(env.ps.Total(), 0, "apagar o painel devolve tudo")
+    ; resumo cobrado e devolvido pela mesma regra: eviccao de resultado igual nao muda o total
+    env5 := PanelEnv()
+    loop 21 {
+        env5.Line('ORCH_RESULT {"op":"begin","id":"r' Format("{:02}", A_Index) '","title":"T","columns":[{"id":"a","label":"A"}],"end":true,"summary":"resumo-0123456789"}')
+        if (A_Index = 20)
+            t20 := env5.ps.Total()
+    }
+    AssertEq(env5.ps.Total(), t20, "eviccao devolve o resumo cobrado")
 }
 
 PanelCaps() {

@@ -151,7 +151,7 @@ class PanelExtras {
     static Finish(store, p, res, d) {
         res["ended"] := true
         res["summary"] := PanelCheck.Display(d, "summary", 500)
-        store.Charge(p, StrLen(res["summary"]))
+        store.Charge(p, PanelCheck.Cost(res["summary"]))
         PanelExtras.Announce(store, p, res)
     }
 
