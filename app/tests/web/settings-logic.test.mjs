@@ -1,0 +1,97 @@
+// Testes da lógica pura do formulário de configurações (sem DOM). Rodar com: node --test app/tests/web
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  isEnabled, validateSettings, buildPayload, confirmMessages, groupFields, detailsByField, isDirty, initialValues,
+} from '../../web/js/settings-logic.js';
+
+const FIELDS = [
+  { id: 'cc', type: 'text', label: 'Cópia (CC)', max_length: 20 },
+  { id: 'modo', type: 'select', label: 'Modo', options: [{ value: 'rascunho', label: 'Rascunho' }, { value: 'real', label: 'Envio real' }], default: 'rascunho', confirm_on: { equals: 'real', message: 'Enviar de verdade?' } },
+  { id: 'delay_min', type: 'number', label: 'Mínimo', integer: true, min: 1, max: 60, default: 5, required: true },
+  { id: 'assinatura', type: 'textarea', label: 'Assinatura', default: 'Att.', enabled_if: { field: 'modo', equals: 'real' } },
+  { id: 'senha', type: 'secret', label: 'Senha', required: true },
+  { id: 'ativo', type: 'checkbox', label: 'Ativo', default: false },
+];
+
+test('enabled_if desliga o campo quando a condição não vale', () => {
+  const def = FIELDS[3];
+  assert.equal(isEnabled(def, { modo: 'rascunho' }), false);
+  assert.equal(isEnabled(def, { modo: 'real' }), true);
+  assert.equal(isEnabled(FIELDS[0], {}), true);
+});
+
+test('initialValues usa o valor salvo e cai no default; segredo não entra', () => {
+  const v = initialValues(FIELDS, { cc: 'a@b.c', senha: { has_value: true } });
+  assert.equal(v.cc, 'a@b.c');
+  assert.equal(v.modo, 'rascunho');
+  assert.equal(v.delay_min, 5);
+  assert.equal('senha' in v, false);
+});
+
+test('segredo inalterado fica fora do payload; novo texto vai; apagar vira {clear:true}', () => {
+  const values = { modo: 'real', delay_min: 5 };
+  assert.equal('senha' in buildPayload(FIELDS, values, { senha: { hasValue: true } }).values, false);
+  assert.equal(buildPayload(FIELDS, values, { senha: { hasValue: true, text: 'nova' } }).values.senha, 'nova');
+  assert.deepEqual(buildPayload(FIELDS, values, { senha: { hasValue: true, clear: true } }).values.senha, { clear: true });
+});
+
+test('campo desabilitado vai com o default; sem default é omitido; vazio é omitido', () => {
+  const p = buildPayload(FIELDS, { modo: 'rascunho', assinatura: 'editada', cc: '', delay_min: '7' }, {});
+  assert.equal(p.values.assinatura, 'Att.');
+  assert.equal('cc' in p.values, false);
+  assert.equal(p.values.delay_min, 7);
+  assert.equal(p.values.ativo, false);
+});
+
+test('confirm_on só vale com o valor igual e campo habilitado', () => {
+  assert.deepEqual(confirmMessages(FIELDS, { modo: 'real' }), ['Enviar de verdade?']);
+  assert.deepEqual(confirmMessages(FIELDS, { modo: 'rascunho' }), []);
+});
+
+test('validação: obrigatório, inteiro, limites, tamanho, enum', () => {
+  const bad = validateSettings(FIELDS, { cc: 'x'.repeat(21), modo: 'xx', delay_min: '' }, {});
+  const by = Object.fromEntries(bad.map((e) => [e.field, e.message]));
+  assert.match(by.cc, /20/);
+  assert.ok(by.modo);
+  assert.ok(by.delay_min);
+  assert.ok(by.senha);
+  assert.ok(validateSettings(FIELDS, { modo: 'real', delay_min: '2.5' }, { senha: { hasValue: true } }).some((e) => e.field === 'delay_min'));
+  assert.ok(validateSettings(FIELDS, { modo: 'real', delay_min: '99' }, { senha: { hasValue: true } }).some((e) => e.field === 'delay_min'));
+  assert.deepEqual(validateSettings(FIELDS, { modo: 'real', delay_min: '10' }, { senha: { hasValue: true } }), []);
+});
+
+test('segredo obrigatório: apagar sem digitar novo é erro; texto novo resolve', () => {
+  const v = { modo: 'real', delay_min: 5 };
+  assert.ok(validateSettings(FIELDS, v, { senha: { hasValue: true, clear: true } }).some((e) => e.field === 'senha'));
+  assert.deepEqual(validateSettings(FIELDS, v, { senha: { hasValue: true, clear: true, text: 'x' } }), []);
+});
+
+test('campo desabilitado não é validado', () => {
+  const fields = [{ id: 'a', type: 'text', label: 'A' }, { id: 'b', type: 'text', label: 'B', required: true, enabled_if: { field: 'a', equals: 'sim' } }];
+  assert.deepEqual(validateSettings(fields, { a: 'nao' }, {}), []);
+  assert.equal(validateSettings(fields, { a: 'sim' }, {}).length, 1);
+});
+
+test('groupFields: grupos na ordem, soltos em "Geral" no fim', () => {
+  const g = groupFields({ groups: [{ label: 'Outlook', fields: ['modo', 'cc'] }], fields: FIELDS });
+  assert.equal(g[0].label, 'Outlook');
+  assert.deepEqual(g[0].fields.map((f) => f.id), ['modo', 'cc']);
+  assert.equal(g[1].label, 'Geral');
+  assert.equal(g[1].fields.length, FIELDS.length - 2);
+  assert.equal(groupFields({ fields: FIELDS }).length, 1);
+});
+
+test('detailsByField separa erros por campo dos gerais', () => {
+  const r = detailsByField([{ field: 'cc', message: 'Inválido.' }, { field: 'xx', message: 'Estranho.' }, { message: 'Geral.' }], FIELDS);
+  assert.deepEqual(r.byField, { cc: 'Inválido.' });
+  assert.deepEqual(r.general, ['Estranho.', 'Geral.']);
+});
+
+test('isDirty compara valores e segredos', () => {
+  const base = { values: { cc: 'a' }, secrets: { senha: { hasValue: true } } };
+  assert.equal(isDirty(base, { values: { cc: 'a' }, secrets: { senha: { hasValue: true } } }), false);
+  assert.equal(isDirty(base, { values: { cc: 'b' }, secrets: { senha: { hasValue: true } } }), true);
+  assert.equal(isDirty(base, { values: { cc: 'a' }, secrets: { senha: { hasValue: true, text: 'x' } } }), true);
+  assert.equal(isDirty(base, { values: { cc: 'a' }, secrets: { senha: { hasValue: true, clear: true } } }), true);
+});

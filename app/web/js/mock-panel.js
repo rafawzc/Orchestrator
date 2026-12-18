@@ -2,6 +2,7 @@
 // esquemas `ui` e um simulador do host (PanelStore + comandos + ACK + pergunta + resultados).
 // SÓ DADOS INVENTADOS: nomes, telefones e fichas abaixo não existem.
 import { newSession, applyOp, tableKeys } from './panel-logic.js';
+import { SETTINGS_PIX, SETTINGS_MENSAGENS } from './mock-config.js';
 
 const TICK_MS = 600;
 const FLUSH_MS = 300;
@@ -102,14 +103,14 @@ const UI_MENSAGENS = {
   results: { label: 'Ver resultados' },
 };
 
-const botDef = (id, name, description, ui) => ({
-  id, name, version: '0.1.0', type: 'AutoHotkey v2 (exemplo)', description, minutes_saved: 0, minutes_per_item: 1, timeout_seconds: 0, base: { runs: 2, items: 20, ok: 1 }, mode: 'medido', ui,
+const botDef = (id, name, description, ui, settings) => ({
+  id, name, version: '0.1.0', type: 'AutoHotkey v2 (exemplo)', description, minutes_saved: 0, minutes_per_item: 1, timeout_seconds: 0, base: { runs: 2, items: 20, ok: 1 }, mode: 'medido', ui, settings,
 });
 
 export const PANEL_BOT_DEFS = [
-  botDef('demo-pix', 'Exemplo · Pesquisa PIX', 'Exemplo de painel: data e planilha inline, contagens, progresso e resultado por tipo.', UI_PIX),
+  botDef('demo-pix', 'Exemplo · Pesquisa PIX', 'Exemplo de painel: data e planilha inline, contagens, progresso e resultado por tipo.', UI_PIX, SETTINGS_PIX),
   botDef('demo-contratos', 'Exemplo · Contratos', 'Exemplo de painel: campos em modal, tabela com até 5000 linhas, filtro e resultados.', UI_CONTRATOS),
-  botDef('demo-mensagens', 'Exemplo · Mensagens', 'Exemplo de painel com menu lateral, lista de contatos e editor de mensagens.', UI_MENSAGENS),
+  botDef('demo-mensagens', 'Exemplo · Mensagens', 'Exemplo de painel com menu lateral, lista de contatos e editor de mensagens.', UI_MENSAGENS, SETTINGS_MENSAGENS),
 ];
 
 const DEMO_LINES = [['INFO', 'Lote de exemplo iniciado'], ['INFO', 'Item processado: 1 registro'], ['WARN', 'Registro de exemplo sem telefone'], ['INFO', 'Lote de exemplo concluído']];

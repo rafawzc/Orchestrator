@@ -38,7 +38,7 @@ function selectControl(def) {
   return select;
 }
 
-function buildControl(def) {
+export function buildControl(def) {
   switch (def.type) {
     case 'textarea': return textControl(def, 'textarea');
     case 'number': return numberControl(def);
@@ -50,7 +50,7 @@ function buildControl(def) {
   }
 }
 
-function wrapControl(def, control) {
+export function wrapControl(def, control) {
   if (def.type !== 'checkbox') return field(def.label + (def.required ? ' *' : ''), control, def.help);
   return h('label', { class: 'check' }, control, h('span', { text: def.label }), def.help ? h('span', { class: 'hint', text: def.help }) : null);
 }

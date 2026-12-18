@@ -113,6 +113,9 @@ export const api = {
   refreshBots: () => request('POST', '/api/bots/refresh'),
   botAction: (id, action) => request('POST', `/api/bots/${enc(id)}/${action}`),
   saveBotSettings: (id, settings) => request('PUT', `/api/bots/${enc(id)}/settings`, { body: settings }),
+  // Configurações do bot (schema em bot.json > settings). Segredos voltam só como {has_value:true}.
+  getConfig: (id) => request('GET', `/api/bots/${enc(id)}/config`),
+  putConfig: (id, values) => request('PUT', `/api/bots/${enc(id)}/config`, { body: { values } }),
   executions: (query) => request('GET', '/api/executions', { query }),
   // since = último id de log já recebido; o host devolve só os mais novos.
   logs: (query) => request('GET', '/api/logs', { query }),
