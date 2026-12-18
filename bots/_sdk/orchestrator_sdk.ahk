@@ -44,8 +44,10 @@ OrchHeartbeat(status := "alive") {
 
 OrchLog(level, message) {
     level := StrUpper(String(level))
-    if (level != "INFO" && level != "WARN" && level != "ERROR")
-        level := "INFO"
+    switch level, true {  ; mesmos niveis que o host aceita (protocol.ahk)
+        case "DEBUG", "INFO", "WARN", "WARNING", "ERROR":
+        default: level := "INFO"
+    }
     OrchEmit("ORCH_LOG " . level . " " . OrchOneLine(message))
 }
 
