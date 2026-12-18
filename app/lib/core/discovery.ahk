@@ -12,7 +12,7 @@
 ; minutes_per_item?, timeout_seconds?}), fora das pastas dos bots.
 
 class Discovery {
-    static MaxManifestChars := 262144
+    static MaxManifestBytes := 262144
 
     static EntryNames := ["bot.ahk", "main.ahk", "bot.py", "main.py", "bot.bat", "bot.cmd", "bot.ps1", "bot.exe"]
 
@@ -83,13 +83,20 @@ class Discovery {
             bot["timeout_seconds"] := Integer(m["timeout_seconds"])
         if m.Has("close_on_done")
             bot["close_on_done"] := m["close_on_done"] ? 1 : 0
-        Discovery.ApplyPanel(bot, folder)
+        try {
+            Discovery.ApplyPanel(bot, folder)
+        } catch {
+            Discovery.SetPanel(bot, Map("ui", "", "settings", "", "error", "esquema invalido"))
+        }
         return bot
     }
 
     ; Valida os blocos ui/settings do bot.json (entrada nao confiavel). Bloco invalido e descartado.
     static ApplyPanel(bot, folder) {
-        panel := Discovery.ReadPanel(folder)
+        Discovery.SetPanel(bot, Discovery.ReadPanel(folder))
+    }
+
+    static SetPanel(bot, panel) {
         bot["ui"] := panel["ui"]
         bot["settings"] := panel["settings"]
         bot["ui_error"] := panel["error"]
@@ -98,13 +105,16 @@ class Discovery {
 
     static ReadPanel(folder) {
         none := Map("ui", "", "settings", "", "error", "")
-        try text := Fs.ReadText(folder "\bot.json")
-        catch
+        file := folder "\bot.json"
+        if !FileExist(file)
             return none
-        if (StrLen(text) > Discovery.MaxManifestChars) {
+        if (FileGetSize(file) > Discovery.MaxManifestBytes) {
             none["error"] := "bot.json grande demais para validar ui/settings"
             return none
         }
+        try text := Fs.ReadText(file)
+        catch
+            return none
         try m := JSON.parse(Trim(text, " `t`r`n"), true)
         catch
             return none

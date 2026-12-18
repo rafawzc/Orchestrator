@@ -15,7 +15,7 @@ class PanelSchemaError extends Error {
 
 class PanelSchema {
     static MaxErrorLen := 200
-    static IdPattern := "^[a-z][a-z0-9_]{0,39}$"
+    static IdPattern := "^[a-z][a-z0-9_]{0,39}\z"
     static States := ["starting", "idle", "running", "paused", "stopping", "done", "error"]
     static DefaultWhen := ["idle", "running", "paused", "done", "error"]
     static Tones := ["neutral", "info", "ok", "warn", "error"]
@@ -50,6 +50,8 @@ class PanelSchema {
                 out[kind] := kind = "ui" ? PanelSchema.Ui(m[kind]) : PanelSchema.Settings(m[kind])
             } catch PanelSchemaError as e {
                 errors.Push(e.Message)
+            } catch {
+                errors.Push(kind ": esquema invalido")  ; erro inesperado: sem e.Message
             }
         }
         err := ""
@@ -123,7 +125,7 @@ class PanelSchema {
     }
 
     static Id(v, path) {
-        if (Type(v) != "String" || !RegExMatch(v, PanelSchema.IdPattern))
+        if (Type(v) != "String" || !RegExMatch(v, PanelSchema.IdPattern) || RegExMatch(v, "[\x00-\x1F\x7F]"))
             PanelSchema.Bad(path, "id inválido")
         return v
     }
@@ -147,8 +149,8 @@ class PanelSchema {
     }
 
     static Num(v, path) {
-        if !PanelSchema.IsNum(v)
-            PanelSchema.Bad(path, "deve ser número")
+        if (!PanelSchema.IsNum(v) || Abs(v) > 1e15)
+            PanelSchema.Bad(path, "deve ser número finito de até 1e15")
         return v
     }
 
@@ -170,7 +172,7 @@ class PanelSchema {
     static DateValue(v, path, allowToday := true) {
         if (allowToday && v == "today")
             return v
-        if (Type(v) != "String" || !RegExMatch(v, "^(\d{4})-(\d{2})-(\d{2})$", &d))
+        if (Type(v) != "String" || !RegExMatch(v, "^(\d{4})-(\d{2})-(\d{2})\z", &d))
             PanelSchema.Bad(path, "data deve ser AAAA-MM-DD" (allowToday ? " ou today" : ""))
         y := Integer(d[1]), mo := Integer(d[2]), dd := Integer(d[3])
         leap := (Mod(y, 4) = 0 && Mod(y, 100) != 0) || Mod(y, 400) = 0
@@ -496,7 +498,7 @@ class PanelSchema {
         for i, field in out {
             if field.Has("enabled_if") {
                 ref := field["enabled_if"]["field"]
-                if (!ids.Has(ref) || ref = field["id"])
+                if (!ids.Has(ref) || ref == field["id"])
                     PanelSchema.Bad(path "[" i "].enabled_if", "campo de referência inválido")
             }
         }
@@ -572,6 +574,8 @@ class PanelSchema {
             v := f["default"]
             if (Type(v) != "String" || StrLen(v) > maxLen)
                 PanelSchema.Bad(path ".default", "deve ser texto de até " maxLen " caracteres")
+            if RegExMatch(v, kind = "textarea" ? "[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]" : "[\x00-\x1F\x7F]")
+                PanelSchema.Bad(path ".default", "contém caractere de controle")
             out["default"] := v
         }
     }
@@ -632,7 +636,7 @@ class PanelSchema {
         acc := PanelSchema.Arr(PanelSchema.Req(f, "accept", path), path ".accept", 1, 5, "extensões")
         norm := []
         for i, ext in acc {
-            if (Type(ext) != "String" || !RegExMatch(ext, "^\.[a-z0-9]{1,8}$"))
+            if (Type(ext) != "String" || !RegExMatch(ext, "^\.[a-z0-9]{1,8}\z"))
                 PanelSchema.Bad(path ".accept[" i "]", "extensão inválida")
             norm.Push(ext)
         }

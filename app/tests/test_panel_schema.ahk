@@ -9,6 +9,7 @@ Test("panel_schema: secoes validas", PanelSchemaSections)
 Test("panel_schema: casos invalidos (tabela)", PanelSchemaInvalid)
 Test("panel_schema: limites de quantidade", PanelSchemaCounts)
 Test("panel_schema: tipos que nao sao objeto e blocos independentes", PanelSchemaBlocks)
+Test("panel_schema: \z nas regex, numeros nao finitos e defaults de texto", PanelSchemaHardening)
 Test("panel_schema: erro nao ecoa conteudo do arquivo e e curto", PanelSchemaNoEcho)
 Test("discovery: protocolo, ui e ui_error do bot.json", PanelDiscovery)
 Test("router: GET /api/bots traz protocol, ui, ui_error, has_settings, config_missing, panel_open", PanelRouterView)
@@ -325,6 +326,27 @@ PanelSchemaBlocks() {
     AssertEq(Chk(Mut(d, '2026-05-10', '2024-02-29'))["error"], "", "ano bissexto")
 }
 
+PanelSchemaHardening() {
+    ; "$" do PCRE aceitaria "\n" no fim: ids, datas e extensoes usam \z
+    ExpectUiError(Mut(PanelBase(), '"id":"pausar"', '"id":"pausar\n"'), "ui.actions[2].id", "id com \\n final")
+    d := '{"settings":{"fields":[{"id":"d","type":"date","label":"D","min_date":"2026-05-10"}]}}'
+    ExpectSettingsError(Mut(d, '2026-05-10', '2026-05-10\n'), "settings.fields[1].min_date", "data com \\n final")
+    f := '{"ui":{"actions":[{"id":"a","label":"A","fields":[{"id":"f","type":"file","label":"F","accept":[".csv"]}]}],"widgets":[{"id":"e","type":"status"}]}}'
+    ExpectUiError(Mut(f, '".csv"', '".csv\n"'), "accept[1]", "extensao com \\n final")
+    ; numeros nao finitos ou enormes nao derrubam nada
+    n := '{"settings":{"fields":[{"id":"n","type":"number","label":"N","integer":true,"default":1}]}}'
+    ExpectSettingsError(Mut(n, '"default":1', '"default":1e+999'), "settings.fields[1].default", "1e+999")
+    ExpectSettingsError(Mut(n, '"default":1', '"min":-1e+999'), "settings.fields[1].min", "-1e+999")
+    ExpectSettingsError(Mut(n, '"default":1', '"max":2e+15'), "settings.fields[1].max", "acima de 1e15")
+    ; default de texto sem caractere de controle (textarea aceita \n e \t)
+    t := '{"settings":{"fields":[{"id":"t","type":"text","label":"T","default":"ab"}]}}'
+    ExpectSettingsError(Mut(t, '"ab"', '"a\u0001b"'), "settings.fields[1].default", "controle no default")
+    ExpectSettingsError(Mut(t, '"ab"', '"a\nb"'), "settings.fields[1].default", "\\n em text")
+    ta := Mut(t, '"type":"text"', '"type":"textarea"')
+    AssertEq(Chk(Mut(ta, '"ab"', '"a\nb\tc"'))["error"], "", "textarea aceita \\n e \\t")
+    ExpectSettingsError(Mut(ta, '"ab"', '"a\u0001b"'), "default", "controle em textarea")
+}
+
 PanelSchemaNoEcho() {
     r := Chk(Mut(PanelBase(), '"label":"Pausar"', '"label":"<script>alert(1)</script>"'))
     AssertNotContains(r["error"], "script")
@@ -408,7 +430,8 @@ PanelChains() {
     AssertContains(res["body"]["error"], "painel")
     AssertEq(env.Call("GET", "/api/chains")["body"].Length, 0, "nada foi gravado")
     res := env.Call("POST", "/api/chains", "", Map("name", "So settings", "steps", ["a", "s"]))
-    AssertEq(res["status"], 200, "bot so com settings pode")
+    AssertEq(res["status"], 200, "bot so com settings pode (protocolo 2, sem ui)")
+    AssertEq(env.ctx.catalog.Lookup("s")["protocol"], 2)
     id := res["body"]["id"]
     AssertEq(env.Call("PUT", "/api/chains/" id, "", Map("name", "So settings", "steps", ["s", "p"]))["status"], 422)
     AssertEq(env.Call("GET", "/api/chains")["body"][1]["steps"].Length, 2)
