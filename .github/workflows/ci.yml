@@ -1,0 +1,65 @@
+# CI das PRs: os jobs daqui sao os checks exigidos pela protecao da main.
+# O auto-merge (auto-merge.yml) so faz o merge depois que todos passarem.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  AHK_VERSION: "2.0.34"
+  # SHA-256 do AutoHotkey_<versao>.zip oficial (github.com/AutoHotkey/AutoHotkey/releases)
+  AHK_SHA256: "a7e5459aff855adb13a82243921c3d19ac773f2b531ce0bcb0eeacd82e20ee41"
+
+jobs:
+  testes-ahk:
+    name: Testes AHK
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Baixar AutoHotkey v2 (versao fixa, hash conferido)
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "ahk.zip"
+          $url = "https://github.com/AutoHotkey/AutoHotkey/releases/download/v$env:AHK_VERSION/AutoHotkey_$env:AHK_VERSION.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:AHK_SHA256) { throw "Hash do AutoHotkey nao confere: $hash" }
+          Expand-Archive $zip -DestinationPath (Join-Path $env:RUNNER_TEMP "ahk")
+
+      - name: Rodar testes
+        shell: pwsh
+        run: |
+          # AutoHotkey e um exe de interface grafica: Start-Process -Wait garante a espera
+          # e o codigo de saida (= numero de falhas); stdout/stderr vao para arquivos.
+          $ahk = Join-Path $env:RUNNER_TEMP "ahk\AutoHotkey64.exe"
+          $out = Join-Path $env:RUNNER_TEMP "testes.out"
+          $err = Join-Path $env:RUNNER_TEMP "testes.err"
+          $p = Start-Process -FilePath $ahk -ArgumentList '/ErrorStdOut', 'app\tests\run_tests.ahk' `
+            -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+          Get-Content $out, $err -Encoding UTF8 -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "Testes AHK falharam (codigo $($p.ExitCode))" }
+
+  sintaxe-js:
+    name: Sintaxe JS
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: node --check nos JS de app/web
+        run: |
+          set -euo pipefail
+          git ls-files -z 'app/web/**.js' | xargs -0 -n1 node --check
