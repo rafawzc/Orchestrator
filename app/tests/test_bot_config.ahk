@@ -22,6 +22,7 @@ Test("config: segredo desabilitado por enabled_if nao e enviado ao bot", ConfigD
 Test("config: obrigatorio de texto salvo vazio conta como faltando; ids invalidos no cofre", ConfigEmptyRequiredAndIds)
 Test("config: segundo PUT durante a espera do ACK responde 409", ConfigConcurrentPut)
 Test("config: Credential Manager real (escrever, ler, apagar)", ConfigCredManRoundTrip)
+Test("config: cofre com os backends reais informa o nome do backend usado", ConfigRealVaultNames)
 
 CfgSecret := "S3nh@-Teste-9z"
 
@@ -432,6 +433,30 @@ ConfigCredManRoundTrip() {
         b.Remove(bot, "senha")  ; apagar de novo nao e erro
     } finally {
         try b.Remove(bot, "senha")
+    }
+}
+
+; Regressao: o nome do backend era so estatico e o cofre real lancava PropertyError ao gravar o segredo.
+ConfigRealVaultNames() {
+    dir := TempDir("vaultnames")
+    bot := "__orch_teste_" A_TickCount
+    cred := CredManBackend()
+    dpapi := DpapiBackend(dir)
+    vault := SecretVault(cred, dpapi)
+    try {
+        AssertEq(cred.Name, "credman")
+        AssertEq(dpapi.Name, "dpapi")
+        try {
+            where := vault.Set(bot, "senha", CfgSecret)
+        } catch as e {
+            Say("    (cofre indisponivel nesta maquina, teste pulado: " e.Message ")")
+            return
+        }
+        AssertTrue(where = "credman" || where = "dpapi", "nome do backend: " where)
+        AssertEq(vault.Get(bot, "senha", where), CfgSecret, "le de volta")
+    } finally {
+        try cred.Remove(bot, "senha")
+        try dpapi.Remove(bot, "senha")
     }
 }
 

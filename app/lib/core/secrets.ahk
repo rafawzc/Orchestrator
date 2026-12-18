@@ -20,6 +20,7 @@ class SecretIds {
 
 class CredManBackend {
     static Name := "credman"
+    Name => CredManBackend.Name   ; o cofre le o nome na instancia
     static TypeGeneric := 1
     static PersistLocalMachine := 2
     static ErrNotFound := 1168
@@ -86,6 +87,7 @@ class CredManBackend {
 
 class DpapiBackend {
     static Name := "dpapi"
+    Name => DpapiBackend.Name   ; o cofre le o nome na instancia
     static UiForbidden := 1  ; CRYPTPROTECT_UI_FORBIDDEN
 
     __New(dir) {
