@@ -130,6 +130,7 @@ class PanelStore {
     Now() => this.Clock.Call()
     Has(botId) => this.panels.Has(botId)
     Session(botId) => this.panels.Has(botId) ? this.panels[botId].session : ""
+    State(botId) => this.panels.Has(botId) ? this.panels[botId].state : ""
     Total() => this.used
 
     ; ---------------------------------------------------------------- ciclo de vida
@@ -193,6 +194,12 @@ class PanelStore {
             return false
         this.panels[botId].acks[id] := cb
         return true
+    }
+
+    ; O comando nao vai mais ser esperado (tempo esgotado): descarta o registro do ACK.
+    CancelAck(botId, id) {
+        if this.panels.Has(botId)
+            this.panels[botId].acks.Delete(id)
     }
 
     ; ---------------------------------------------------------------- manutencao
