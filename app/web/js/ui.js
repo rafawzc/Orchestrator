@@ -61,7 +61,9 @@ export function confirmDialog({ title, message, confirmLabel = 'Confirmar', canc
 
 // Janela modal genérica (formulários, editor, resultados). content: Node ou lista de Nodes.
 // Devolve { dialog, close }. onClose roda uma vez, por botão, Esc ou close().
-export function openModal({ title, content, wide = false, onClose }) {
+// canClose (opcional): função (pode ser async) que devolve false para segurar o fechamento por botão ou Esc
+// (ex.: alterações não salvas). close() chamado pelo código fecha sempre.
+export function openModal({ title, content, wide = false, onClose, canClose }) {
   const titleId = `modal-title-${++modalCount}`;
   const dialog = h('dialog', { class: `dialog${wide ? ' dialog-wide' : ''}`, 'aria-labelledby': titleId });
   let closed = false;
@@ -72,18 +74,22 @@ export function openModal({ title, content, wide = false, onClose }) {
     dialog.remove();
     if (onClose) onClose();
   };
+  const requestClose = async () => {
+    if (canClose && !(await canClose())) return;
+    close();
+  };
   dialog.append(
     h('div', { class: 'dialog-head' },
       h('h2', { id: titleId, text: title }),
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Fechar', onclick: close }, icon('close', 16))),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Fechar', onclick: requestClose }, icon('close', 16))),
     h('div', { class: 'dialog-body' }, content));
   dialog.addEventListener('cancel', (e) => {
     e.preventDefault();
-    close();
+    requestClose();
   });
   document.body.appendChild(dialog);
   dialog.showModal();
-  return { dialog, close };
+  return { dialog, close, requestClose };
 }
 
 const STATUS = {

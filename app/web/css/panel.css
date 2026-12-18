@@ -94,3 +94,10 @@ textarea.input { min-height: 80px; resize: vertical; line-height: 1.45; }
   .panel-sections, .editor-layout { grid-template-columns: 1fr; }
   .panel-side { position: static; flex-direction: row; flex-wrap: wrap; }
 }
+
+/* Configurações do bot */
+.settings-group { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px 16px 16px; min-width: 0; }
+.settings-group legend { padding: 0 6px; font-weight: 600; color: var(--muted); }
+.secret-box { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.secret-box .input { flex: 1; min-width: 200px; }
+.card-pending { margin-top: 10px; }
