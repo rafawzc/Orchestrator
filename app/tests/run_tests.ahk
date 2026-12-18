@@ -18,5 +18,6 @@
 #Include "%A_LineFile%\..\test_panel.ahk"
 #Include "%A_LineFile%\..\test_commands.ahk"
 #Include "%A_LineFile%\..\test_bot_config.ahk"
+#Include "%A_LineFile%\..\test_sdk.ahk"
 
 ExitApp(RunAllTests())
