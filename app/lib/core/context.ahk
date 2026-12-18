@@ -30,7 +30,7 @@ class AppContext {
         this.catalog := Catalog(this.cfg)
         this.runner := Runner(this.cfg, this.store, this.pub, (id) => this.catalog.Lookup(id))
         this.runner.Logf := (t) => this.Log(t)
-        this.chains := Chains(this.cfg, this.store, this.runner, this.pub, (id) => IsObject(this.catalog.Lookup(id)))
+        this.chains := Chains(this.cfg, this.store, this.runner, this.pub, (id) => IsObject(this.catalog.Lookup(id)), (id) => this.catalog.HasUi(id))
         this.lastPrune := Tempo.Epoch()
         this.lastDiscovery := Tempo.Epoch()
     }
