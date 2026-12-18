@@ -112,12 +112,31 @@ class RunnerOutput {
     ; ORCH_UI/RESULT/PROMPT/ACK vao so para o painel (dado real, em memoria). O que nao der para aplicar
     ; vira UM aviso fixo por tipo e execucao, sem o conteudo.
     OnPanel(r, msg) {
-        reason := IsObject(this.m.panels) ? this.m.panels.Handle(r.exec["bot_id"], r.exec["id"], msg) : "painel indisponível"
-        if (reason = "" || r.panelWarned.Has(msg["panel"]))
+        if !this.PanelRateOk(r) {
+            this.WarnPanelOnce(r, "rate", "Linhas do painel acima do limite por segundo; o excedente é descartado")
             return
-        r.panelWarned[msg["panel"]] := true
-        entry := this.Entry(r, "WARN", "ORCH_" StrUpper(msg["panel"]) " inválido: " reason, "orchestrator")
-        r.batch.Push(entry)
+        }
+        reason := IsObject(this.m.panels) ? this.m.panels.Handle(r.exec["bot_id"], r.exec["id"], msg) : "painel indisponível"
+        if (reason != "")
+            this.WarnPanelOnce(r, msg["panel"], "ORCH_" StrUpper(msg["panel"]) " inválido: " reason)
+    }
+
+    ; Linhas do painel nao passam pelo LimitLogs: teto por execucao e por segundo.
+    PanelRateOk(r) {
+        tick := A_TickCount
+        if (tick - r.panelWindow >= 1000) {
+            r.panelWindow := tick
+            r.panelLines := 0
+        }
+        r.panelLines += 1
+        return r.panelLines <= Runner.MaxPanelLinesPerSec
+    }
+
+    WarnPanelOnce(r, key, text) {
+        if r.panelWarned.Has(key)
+            return
+        r.panelWarned[key] := true
+        r.batch.Push(this.Entry(r, "WARN", text, "orchestrator"))
     }
 
     ; Soma itens respeitando o teto por execucao. Devolve o aviso (so na primeira vez) ou "".

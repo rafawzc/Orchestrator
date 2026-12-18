@@ -26,6 +26,8 @@ class PanelRoutes {
         bad := Router.CheckBody(req.body, ["answer"])
         if IsObject(bad)
             return bad
+        if !RegExMatch(promptId, PanelExtras.PromptIdRe)
+            return Router.Err(400, "Id de pergunta inválido.")
         if !PanelRoutes.AsBool(req.body.Get("answer", ""), &answer)
             return Router.Err(400, "JSON inválido ou com campos desconhecidos.")
         if !ctx.panels.Has(botId)

@@ -1,5 +1,6 @@
 #Requires AutoHotkey v2.0
 #Include "%A_LineFile%\..\util.ahk"
+#Include "%A_LineFile%\..\panel_check.ahk"
 ; Protocolo ORCH_* do stdout dos bots (ver bots\_sdk\orchestrator_sdk.ahk) e decodificacao
 ; de bytes (UTF-8 ou ANSI do Windows). Porte de internal/runner/protocol.go.
 
@@ -42,6 +43,8 @@ class Protocol {
             return Protocol.PanelInvalid(kind, "conteúdo ausente")
         if (SubStr(rest, -StrLen(Protocol.TruncMark)) = Protocol.TruncMark)
             return Protocol.PanelInvalid(kind, "linha truncada")
+        if PanelCheck.TooDeep(rest)
+            return Protocol.PanelInvalid(kind, "JSON inválido")
         obj := ""
         try obj := Jsn.Load(rest)
         if !IsObject(obj)

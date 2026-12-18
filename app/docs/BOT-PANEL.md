@@ -60,7 +60,7 @@ Ao receber `shutdown`, o bot tem **5 s** para chamar `OrchDone` e sair. Depois d
 
 ## 3. Bot → orquestrador (stdout)
 
-Novos tipos no mesmo parser de `protocol.ahk`, com o mesmo limite de **64 KB por linha**. O resto do protocolo
+Novos tipos no mesmo parser de `protocol.ahk`, com o mesmo limite de **64 KB por linha** (é o limite efetivo, `Runner.MaxLineBytes`; o 1 MB de 7.1 é só do evento). Aninhamento de JSON acima de 64 níveis é recusado. Acima de 3000 linhas de painel por segundo, o excedente é descartado com aviso único. O resto do protocolo
 1 (`ORCH_LOG`, `ORCH_ITEMS`, `ORCH_DONE`...) continua igual e continua **mascarado e gravado**.
 
 Regra de privacidade do parser (obrigatória): conteúdo de `ORCH_UI`, `ORCH_RESULT`, `ORCH_PROMPT` e `ORCH_ACK`
@@ -343,7 +343,8 @@ Ações geradas pelo widget (entram sozinhas na lista branca; `<w>` = id do widg
 ### 7.1 Evento
 `{kind:"event", type:"panel", data:{bot_id, execution_id, seq_from, seq_to, resync?, ops:[...]}}`
 
-- Lote a cada ~300 ms por painel. Dentro do lote: `set` mesclado (o último vence), `rows` mesclado por chave,
+- Lote a cada ~300 ms por painel. Ordem: o lote pendente só é enviado antes de eventos `execution`/`chain` (o fim da
+  execução nunca passa na frente das últimas operações); outros eventos (`progress`, `alert`...) não forçam o envio. Dentro do lote: `set` mesclado (o último vence), `rows` mesclado por chave,
   `status` só o último, `log` acumulado (até 200).
 - Mais de 500 linhas alteradas no lote, ou mensagem acima de 1 MB → manda `{"resync":true,"ops":[]}` e a UI busca o `GET /panel`.
 - `seq` cresce a cada operação aplicada. Se `seq_from` não for o último `seq` visto + 1, a UI busca a foto.
@@ -355,7 +356,9 @@ Ações geradas pelo widget (entram sozinhas na lista branca; `<w>` = id do widg
   `{"op":"result","result":{"id","title","row_count","summary","incompleto"}}` (sem as linhas; o modal busca a foto),
   `{"op":"prompt","prompt":{...}}`, `{"op":"prompt_closed","id":"p3"}`,
   `{"op":"session","session":"starting"|"running"|"ended","status":"success"|...?}` e
-  `{"op":"limit","target":"fila","message":"..."}`.
+  `{"op":"limit","target":"fila","message":"..."}` e
+  `{"op":"result_removed","id":"lote-1"}` (resultado antigo saiu pelo limite de 20; a UI o remove).
+  O `result` (evento e foto) traz também `truncated` (linhas descartadas por limite de linhas ou de memória).
 
 ### 7.2 Memória e limites
 | Limite | Valor |
@@ -364,7 +367,7 @@ Ações geradas pelo widget (entram sozinhas na lista branca; `<w>` = id do widg
 | Linhas de log | `max_lines` (≤ 500), anel |
 | Resultados por painel | 20 (o mais antigo sai, com `limit`) |
 | Linhas somadas dos resultados | 10000 |
-| Tamanho estimado por painel | 8 MB de texto (soma de `StrLen`) |
+| Tamanho estimado por painel | 8 MB de memória estimada (2 B por caractere, ~64 B por Map/Array, ~48 B por entrada, 16 B por elemento, +120 B por linha de tabela) |
 | Tamanho somado de todos os painéis | 32 MB |
 | Idade máxima | 24 h desde a criação |
 

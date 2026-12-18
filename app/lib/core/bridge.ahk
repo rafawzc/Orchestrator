@@ -87,7 +87,8 @@ class Bridge {
             return
         }
         this.FlushLogs()
-        this.FlushPanels()
+        if (kind = "execution" || kind = "chain")
+            this.FlushPanels()  ; ordem: o fim da execucao nunca passa na frente das ultimas operacoes do painel
         this.Send(Map("kind", "event", "type", kind, "data", data))
     }
 
@@ -102,12 +103,20 @@ class Bridge {
     }
 
     FlushPanels() {
+        old := Critical("On")
         if this.panelTimerOn {
             SetTimer(this.panelFn, 0)
             this.panelTimerOn := false
         }
-        for ev in this.panelBatch.Flush()
-            this.Send(Map("kind", "event", "type", "panel", "data", ev))
+        try {
+            for ev in this.panelBatch.Flush()
+                this.Send(Map("kind", "event", "type", "panel", "data", ev))
+        } catch {
+            this.panelBatch.MarkLost()
+            if IsObject(this.router)
+                this.router.ctx.Log("ponte: falha ao enviar o lote do painel")  ; texto fixo: nunca o conteudo
+        }
+        Critical(old)
     }
 
     EnsureTimer() {

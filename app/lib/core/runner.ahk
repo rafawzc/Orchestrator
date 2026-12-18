@@ -42,6 +42,8 @@ class BotRun {
         this.errCount := 0
         this.onFinish := []
         this.panelWarned := Map()
+        this.panelWindow := 0
+        this.panelLines := 0
         this.batch := []
         this.lastFlush := A_TickCount
         this.progressDirty := false
@@ -58,6 +60,7 @@ class Runner {
     static MaxLineBytes := 65536
     static MaxBytesPerTick := 1048576
     static PumpMs := 100
+    static MaxPanelLinesPerSec := 3000
 
     ; lookup(id) devolve o bot (Map) ou "". pub tem Publish(kind, data).
     __New(cfg, store, pub, lookup) {

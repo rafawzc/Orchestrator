@@ -314,31 +314,31 @@ PanelAcks() {
 
 PanelMemoryLimits() {
     env := PanelEnv()
-    env.ps.MaxPanelBytes := 3000
+    env.ps.MaxPanelBytes := 5000
     big := Format("{:1000}", "z")
     env.Line('ORCH_UI {"op":"rows","table":"fila","rows":[{"ficha":"1","nome":"' big '"}]}')
     env.Line('ORCH_UI {"op":"rows","table":"fila","rows":[{"ficha":"2","nome":"' big '"}]}')
     env.Line('ORCH_UI {"op":"rows","table":"fila","rows":[{"ficha":"3","nome":"' big '"}]}')
     env.Line('ORCH_UI {"op":"rows","table":"fila","rows":[{"ficha":"3","nome":"' big '"}]}')
     s := env.Snap()
-    AssertEq(s["tables"]["fila"]["rows"].Length, 2, "terceira linha estoura 3000")
+    AssertEq(s["tables"]["fila"]["rows"].Length, 2, "terceira linha estoura 5000")
     AssertEq(s["limits"].Length, 1, "um aviso so")
     env.Line('ORCH_UI {"op":"clear","target":"fila"}')
     env.Line('ORCH_UI {"op":"rows","table":"fila","rows":[{"ficha":"1","nome":"' big '"}]}')
     AssertEq(env.Snap()["tables"]["fila"]["rows"].Length, 1, "clear devolve a memoria")
     ; total de todos os paineis
     env3 := PanelEnv()
-    env3.ps.MaxTotalBytes := 1500
+    env3.ps.MaxTotalBytes := 3500
     env3.ps.Begin("b2", 5, PanelEnv.Schema())
     env3.Line('ORCH_UI {"op":"rows","table":"fila","rows":[{"ficha":"1","nome":"' big '"}]}')
     env3.Line('ORCH_UI {"op":"rows","table":"fila","rows":[{"ficha":"1","nome":"' big '"}]}', "b2", 5)
     AssertEq(env3.Snap("b1")["tables"]["fila"]["rows"].Length, 1)
-    AssertEq(env3.Snap("b2")["tables"]["fila"]["rows"].Length, 0, "total de 32 MB (aqui 1500) vale entre paineis")
+    AssertEq(env3.Snap("b2")["tables"]["fila"]["rows"].Length, 0, "total de 32 MB (aqui 3500) vale entre paineis")
     AssertEq(env3.Snap("b2")["limits"].Length, 1)
     AssertEq(env3.ps.Delete("b1"), "running", "so apaga com a sessao encerrada")
     env3.ps.End("b1", 1, "success")
     AssertEq(env3.ps.Delete("b1"), "ok")
-    AssertTrue(env3.ps.Total() < 1500)
+    AssertEq(env3.ps.Total(), 0, "tudo devolvido")
     AssertEq(env3.ps.Delete("b1"), "missing")
 }
 
@@ -371,7 +371,7 @@ PanelWatch() {
     env2.ps.Watch()
     AssertEq(env2.sent.Length, 0, "running nao conta como ocioso")
     ; 24 h
-    env2.t += 24 * 3600
+    env2.t += 24 * 3600 - 590
     env2.ps.Watch()
     AssertEq(env2.sent.Length, 1)
     AssertEq(env2.sent[1][3]["reason"], "limite_24h")
@@ -680,4 +680,126 @@ PanelIntegration() {
     AssertEq(s["results"][1]["rows"].Length, 1)
     AssertEq(env.Call("GET", "/api/bots")["body"][1]["panel_open"] == JSON.true, true)
     env.Close()
+}
+
+Test("painel: custo conservador, contabilidade equilibrada e dados compostos reconstruidos", PanelAccounting)
+Test("painel: ids vistos limitados, auto-recusa limitada e eviccao avisa a UI", PanelCaps)
+Test("painel: Watch escala shutdown ignorado e apaga painel preso", PanelEscalate)
+Test("painel: lote do evento com excesso de operacoes e reentrada", PanelBatcherCaps)
+Test("painel: aninhamento profundo e ACK booleano", PanelDeepAndAck)
+
+PanelAccounting() {
+    ui := PanelEnv.Schema()
+    ui["widgets"][5]["max_rows"] := 1000
+    env := PanelEnv(ui)
+    rows := ""
+    loop 100
+        rows .= (A_Index > 1 ? "," : "") '{"ficha":"' A_Index '","nome":"a","status":"b"}'
+    env.Line('ORCH_UI {"op":"rows","table":"fila","rows":[' rows ']}')
+    AssertTrue(env.ps.Total() >= 100 * 300, "custo conservador por linha pequena: " env.ps.Total())
+    env.Line('ORCH_UI {"op":"clear","target":"fila"}')
+    AssertEq(env.ps.Total(), 0, "clear devolve tudo")
+    env.Line('ORCH_UI {"op":"set","values":{"total":1,"dica":"abc","progresso":{"current":1,"total":2,"lixo":"x"}}}')
+    env.Line('ORCH_UI {"op":"set","values":{"dica":"abcdef"}}')
+    AssertFalse(env.Snap()["values"]["progresso"].Has("lixo"), "progress reconstruido so com chaves conhecidas")
+    env.Line('ORCH_UI {"op":"log","level":"info","message":"x"}')
+    env.Line('ORCH_UI {"op":"clear","target":"*"}')
+    AssertEq(env.ps.Total(), 0, "clear * equilibra valores, tabelas e log")
+    env.Line('ORCH_UI {"op":"set","values":{"total":1}}')
+    env.Line('ORCH_RESULT {"op":"begin","id":"r","title":"T","columns":[{"id":"a","label":"A","x":1}],"rows":[["1"],["2"]],"end":true,"summary":"s"}')
+    AssertFalse(env.Snap()["results"][1]["columns"][1].Has("x"), "colunas reconstruidas")
+    env.ps.End("b1", 1, "success")
+    AssertEq(env.ps.Delete("b1"), "ok")
+    AssertEq(env.ps.Total(), 0, "apagar o painel devolve tudo")
+}
+
+PanelCaps() {
+    env := PanelEnv()
+    loop 1000
+        env.Line('ORCH_RESULT {"op":"begin","id":"r' A_Index '","title":"T","columns":[{"id":"a","label":"A"}],"end":true}')
+    AssertEq(env.Line('ORCH_RESULT {"op":"begin","id":"novo","title":"T","columns":[{"id":"a","label":"A"}]}'), "resultados demais na execução")
+    removed := 0
+    for e in env.pub.events {
+        if (e[2]["op"]["op"] = "result_removed")
+            removed += 1
+    }
+    AssertEq(removed, 980, "cada eviccao avisa a UI")
+    env2 := PanelEnv()
+    loop 12
+        env2.Line('ORCH_PROMPT {"id":"q' A_Index '","kind":"confirm","title":"T","message":"M"}')
+    AssertEq(env2.sent.Length, MaxAutoDeclinesForTest(), "auto-recusas limitadas")
+    env3 := PanelEnv()
+    env3.ps.MaxResultRows := 2
+    env3.Line('ORCH_RESULT {"op":"begin","id":"g","title":"T","columns":[{"id":"a","label":"A"}]}')
+    env3.Line('ORCH_RESULT {"op":"rows","id":"g","rows":[["1"],["2"],["3"]]}')
+    AssertTrue(env3.Snap()["results"][1]["truncated"] == JSON.true, "linhas descartadas marcam truncated")
+}
+
+MaxAutoDeclinesForTest() => 8
+
+PanelEscalate() {
+    env := PanelEnv()
+    killed := []
+    env.ps.Kill := (botId) => TestPush(killed, botId)
+    env.Line('ORCH_UI {"op":"status","state":"idle"}')
+    env.t += 6 * 60
+    env.ps.Watch()
+    AssertEq(env.sent.Length, 1)
+    env.t += 30
+    env.ps.Watch()
+    AssertEq(killed.Length, 0, "ainda dentro da tolerancia")
+    env.t += 40
+    env.ps.Watch()
+    AssertEq(killed.Length, 1, "shutdown ignorado: forca o encerramento")
+    env.ps.Watch()
+    AssertEq(killed.Length, 1, "uma vez so")
+    env.t += 24 * 3600 + 400
+    env.ps.Watch()
+    AssertFalse(env.ps.Has("b1"), "24 h: o painel some mesmo preso")
+    AssertEq(env.ps.Total(), 0)
+    ui := PanelEnv.Schema()
+    ui["idle_timeout_minutes"] := 0
+    env2 := PanelEnv(ui)
+    env2.Line('ORCH_UI {"op":"status","state":"idle"}')
+    env2.ps.Watch()
+    AssertEq(env2.sent.Length, 0, "timeout 0 e ajustado para o minimo de 5 min")
+    env2.t += 6 * 60
+    env2.ps.Watch()
+    AssertEq(env2.sent.Length, 1)
+}
+
+PanelBatcherCaps() {
+    b := PanelBatcher()
+    loop PanelBatcher.MaxItems + 10
+        b.Add(Map("bot_id", "b1", "execution_id", 1, "seq", A_Index, "op", Map("op", "set", "values", Map("x", A_Index))))
+    d := b.Flush()[1]
+    AssertTrue(d["resync"] == JSON.true)
+    AssertEq(d["seq_to"], PanelBatcher.MaxItems + 10)
+    b.Add(Map("bot_id", "b1", "execution_id", 1, "seq", PanelBatcher.MaxItems + 11, "op", Map("op", "set", "values", Map("x", 1))))
+    AssertFalse(b.Flush()[1].Has("resync"), "seguinte volta ao normal")
+    b.flushing := true
+    AssertEq(b.Flush().Length, 0, "chamada aninhada nao reentra")
+    b.flushing := false
+    b.MarkLost()
+    b.Add(Map("bot_id", "b1", "execution_id", 1, "seq", PanelBatcher.MaxItems + 12, "op", Map("op", "set", "values", Map("x", 1))))
+    AssertTrue(b.Flush()[1]["resync"] == JSON.true, "apos falha, resync")
+}
+
+PanelDeepAndAck() {
+    env := PanelEnv()
+    deep := ""
+    loop 70
+        deep .= '{"a":'
+    deep .= "1"
+    loop 70
+        deep .= "}"
+    AssertEq(Protocol.Parse("ORCH_UI " deep)["kind"], "panelInvalid")
+    AssertEq(Protocol.Parse('ORCH_UI {"op":"status","state":"idle","message":"{{{{[[[["}')["kind"], "panel", "chaves dentro de texto nao contam")
+    got := []
+    env.ps.ExpectAck("b1", 1, (a) => TestPush(got, a))
+    env.Line('ORCH_ACK {"id":1,"ok":true}')
+    AssertTrue(got[1]["ok"])
+    env.ps.ExpectAck("b1", 2, (a) => TestPush(got, a))
+    env.Line('ORCH_ACK {"id":2,"ok":false}')
+    AssertFalse(got[2]["ok"])
 }

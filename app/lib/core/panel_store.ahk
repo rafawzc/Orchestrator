@@ -37,6 +37,9 @@ class Panel {
         this.acks := Map()
         this.bytes := 0
         this.shutdownSent := false
+        this.shutdownAt := 0
+        this.killed := false
+        this.autoDeclines := 0
         this.setKinds := Map()
         this.editorMax := Map()
         this.idleMinutes := 120
@@ -48,7 +51,7 @@ class Panel {
         if (Type(ui) != "Map")
             return
         minutes := ui.Get("idle_timeout_minutes", 120)
-        this.idleMinutes := PanelCheck.IsNum(minutes) ? minutes : 120
+        this.idleMinutes := PanelCheck.IsNum(minutes) ? Max(minutes, 5) : 120
         widgets := ui.Get("widgets", [])
         if (Type(widgets) != "Array")
             return
@@ -99,6 +102,8 @@ class PanelStore {
     static MaxPanelBytes := 8 * 1024 * 1024
     static MaxTotalBytes := 32 * 1024 * 1024
     static MaxAgeSec := 86400
+    static ShutdownGraceSec := 60
+    static DropGraceSec := 300
     static MaxRowsPerOp := 500
     static MaxPrompts := 4
     static IdleStates := Map("idle", true, "paused", true, "done", true, "error", true)
@@ -113,6 +118,8 @@ class PanelStore {
         this.Clock := () => Tempo.Epoch()
         this.Sender := 0
         this.Warn := 0
+        this.Kill := 0      ; (botId) => forca o encerramento do bot quando o shutdown nao foi atendido
+        this.Logf := 0      ; (texto) => registro tecnico; so tipo e id, nunca conteudo
         this.panels := Map()
         this.used := 0
         this.MaxPanelBytes := PanelStore.MaxPanelBytes
@@ -190,24 +197,36 @@ class PanelStore {
 
     ; ---------------------------------------------------------------- manutencao
 
-    ; Ociosidade e limite de 24 h (chamado pela manutencao periodica).
+    ; Ociosidade e limite de 24 h (chamado pela manutencao periodica). Shutdown ignorado por mais de
+    ; ShutdownGraceSec: o bot e forcado a sair (Kill) e, passado o prazo extra, o painel e apagado.
     Watch() {
         now := this.Now()
         for botId in this.Keys() {
+            if !this.panels.Has(botId)
+                continue
             p := this.panels[botId]
             age := now - p.created
             if (p.session = "ended") {
                 if (age >= PanelStore.MaxAgeSec)
                     this.Drop(botId)
-                continue
-            }
-            if p.shutdownSent
-                continue
-            if (age >= PanelStore.MaxAgeSec)
+            } else if (age >= PanelStore.MaxAgeSec + PanelStore.DropGraceSec) {
+                this.Drop(botId)
+            } else if p.shutdownSent {
+                this.Escalate(p, now)
+            } else if (age >= PanelStore.MaxAgeSec) {
                 this.Shutdown(p, "limite_24h", "Sessão encerrada: limite de 24 h")
-            else if this.IsIdle(p, now)
+            } else if this.IsIdle(p, now) {
                 this.Shutdown(p, "ocioso", "Sessão encerrada por inatividade")
+            }
         }
+    }
+
+    Escalate(p, now) {
+        if (p.killed || now - p.shutdownAt < PanelStore.ShutdownGraceSec)
+            return
+        p.killed := true
+        if IsObject(this.Kill)
+            try (this.Kill)(p.botId)
     }
 
     Keys() {
@@ -227,6 +246,7 @@ class PanelStore {
         if !this.Send(p.botId, "shutdown", Map("reason", reason))
             return
         p.shutdownSent := true
+        p.shutdownAt := this.Now()
         if IsObject(this.Warn)
             (this.Warn)(p.botId, p.execId, text)
     }
@@ -282,6 +302,9 @@ class PanelStore {
             return ""
         try {
             return this.Dispatch(p, msg["panel"], msg["data"])
+        } catch as e {
+            if IsObject(this.Logf)
+                (this.Logf)("painel " botId ": erro interno em " e.What)  ; nunca a mensagem: pode citar conteudo
         }
         return "erro interno ao aplicar a operação"
     }
@@ -369,13 +392,13 @@ class PanelStore {
             return "chave desconhecida"
         if !PanelCheck.Value(kind, v, p.editorMax.Get(k, 5000), &out)
             return "valor inválido"
-        delta := PanelCheck.Cost(out) - (p.values.Has(k) ? PanelCheck.Cost(p.values[k]) : 0)
+        delta := PanelCheck.EntryCost(k, out) - (p.values.Has(k) ? PanelCheck.EntryCost(k, p.values[k]) : 0)
         if !this.CanCharge(p, delta) {
             this.Limit(p, "values", "Limite de memória do painel atingido; valores novos descartados.")
             return "limite atingido"
         }
-        this.Charge(p, delta)
         p.values[k] := out
+        this.Charge(p, delta)
         return "ok"
     }
 
@@ -415,7 +438,7 @@ class PanelStore {
             old := t.Remove(String(key))
             if !IsObject(old)
                 continue
-            this.Charge(p, -PanelCheck.Cost(old))
+            this.Charge(p, -PanelStore.RowCost(old))
             removed.Push(String(key))
         }
         if (removed.Length > 0) {
@@ -460,16 +483,20 @@ class PanelStore {
         merged := IsObject(old) ? Util.Clone(old) : Map()
         for col, v in cells
             merged[col] := v
-        delta := PanelCheck.Cost(merged) - (IsObject(old) ? PanelCheck.Cost(old) : 0)
+        delta := PanelStore.RowCost(merged) - (IsObject(old) ? PanelStore.RowCost(old) : 0)
         if !this.CanCharge(p, delta) {
             t.truncated := true
             this.Limit(p, t.id, "Limite de memória do painel atingido; linhas novas descartadas.")
             return "limite atingido"
         }
-        this.Charge(p, delta)
         t.Put(k, merged)
+        this.Charge(p, delta)
         return "ok"
     }
+
+    ; Linha de tabela: conteudo + chave e indices de ordem (cobrados e devolvidos sempre por aqui).
+    static RowCost(row) => PanelCheck.Cost(row) + 120
+    static LogCost(entry) => 16 + PanelCheck.Cost(entry)
 
     ; ---------------------------------------------------------------- registro e limpeza
 
@@ -481,8 +508,8 @@ class PanelStore {
         if (!PanelCheck.IsStr(msg) || msg = "")
             return "mensagem ausente"
         entry := Map("ts", Tempo.Iso(this.Now()), "level", level, "message", Str.Truncate(msg, 2000))
-        evicted := p.log.Length >= p.logMax ? PanelCheck.Cost(p.log[1]) : 0
-        delta := PanelCheck.Cost(entry) - evicted
+        evicted := p.log.Length >= p.logMax ? PanelStore.LogCost(p.log[1]) : 0
+        delta := PanelStore.LogCost(entry) - evicted
         if !this.CanCharge(p, delta) {
             this.Limit(p, "log", "Limite de memória do painel atingido; linhas novas do registro descartadas.")
             return ""
@@ -516,20 +543,22 @@ class PanelStore {
 
     ClearTable(p, t) {
         for k, row in t.rows
-            this.Charge(p, -PanelCheck.Cost(row))
+            this.Charge(p, -PanelStore.RowCost(row))
         t.Clear()
         t.truncated := false
         this.ForgetLimit(p, t.id)
     }
 
     ClearLog(p) {
-        this.Charge(p, -PanelCheck.Cost(p.log))
+        for entry in p.log
+            this.Charge(p, -PanelStore.LogCost(entry))
         p.log := []
         this.ForgetLimit(p, "log")
     }
 
     ClearValues(p) {
-        this.Charge(p, -PanelCheck.Cost(p.values))
+        for k, v in p.values
+            this.Charge(p, -PanelCheck.EntryCost(k, v))
         p.values := Map()
         this.ForgetLimit(p, "values")
     }

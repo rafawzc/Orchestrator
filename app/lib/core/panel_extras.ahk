@@ -5,6 +5,8 @@
 
 class PanelExtras {
     static MaxResults := 20
+    static MaxSeen := 1000
+    static MaxAutoDeclines := 8
     static MaxAckData := 32768
     static MaxAckError := 500
     static ResultIdRe := "^[A-Za-z0-9_.-]{1,64}$"
@@ -49,6 +51,8 @@ class PanelExtras {
             return "id inválido"
         if p.resultSeen.Has(id)
             return "resultado repetido"
+        if (p.resultSeen.Count >= PanelExtras.MaxSeen)
+            return "resultados demais na execução"
         title := d.Get("title", "")
         cols := PanelCheck.Columns(d.Get("columns", ""))
         if (!PanelCheck.IsStr(title) || title = "")
@@ -56,23 +60,31 @@ class PanelExtras {
         if !IsObject(cols)
             return "colunas inválidas"
         statusCol := d.Get("status_column", "")
-        if (statusCol != "" && (!PanelCheck.IsStr(statusCol) || !PanelStore.InList(cols, statusCol)))
+        if (statusCol != "" && (!PanelCheck.IsStr(statusCol) || !PanelExtras.HasColumn(cols, statusCol)))
             return "coluna de status inválida"
-        res := Map("id", id, "title", Str.Truncate(title, 200), "columns", d["columns"], "status_column", statusCol,
-            "rows", [], "summary", "", "incompleto", false, "ended", false, "colCount", cols.Length)
+        res := Map("id", id, "title", Str.Truncate(title, 200), "columns", cols, "status_column", statusCol,
+            "rows", [], "summary", "", "incompleto", false, "truncated", false, "ended", false, "colCount", cols.Length)
         return PanelExtras.Add(store, p, res, d)
     }
 
     ; Guarda o resultado novo (descartando o mais antigo se passar de 20) e aplica o atalho rows/end.
+    static HasColumn(cols, id) {
+        for c in cols {
+            if (c["id"] = id)
+                return true
+        }
+        return false
+    }
+
     static Add(store, p, res, d) {
         cost := PanelCheck.Cost(res["title"]) + PanelCheck.Cost(res["columns"])
-        if !store.CanCharge(p, cost) {
-            store.Limit(p, "results", "Limite de memória do painel atingido; resultado novo descartado.")
-            return ""
-        }
         while (p.results.Length >= PanelExtras.MaxResults) {
             PanelExtras.Evict(store, p)
             store.Limit(p, "results", "Limite de " PanelExtras.MaxResults " resultados; o mais antigo foi descartado.")
+        }
+        if !store.CanCharge(p, cost) {
+            store.Limit(p, "results", "Limite de memória do painel atingido; resultado novo descartado.")
+            return ""
         }
         store.Charge(p, cost)
         p.resultSeen[res["id"]] := true
@@ -87,7 +99,16 @@ class PanelExtras {
     static Evict(store, p) {
         old := p.results.RemoveAt(1)
         p.resultRows -= old["rows"].Length
-        store.Charge(p, -(PanelCheck.Cost(old["title"]) + PanelCheck.Cost(old["columns"]) + PanelCheck.Cost(old["rows"]) + PanelCheck.Cost(old["summary"])))
+        store.Charge(p, -(PanelCheck.Cost(old["title"]) + PanelCheck.Cost(old["columns"]) + PanelCheck.Cost(old["summary"]) + PanelExtras.RowsCost(old["rows"])))
+        store.Emit(p, Map("op", "result_removed", "id", old["id"]))
+    }
+
+    ; Cada linha de resultado e cobrada (e devolvida) como 16 B + o custo da lista.
+    static RowsCost(rows) {
+        n := 0
+        for r in rows
+            n += 16 + PanelCheck.Cost(r)
+        return n
     }
 
     static Rows(store, p, d) {
@@ -102,18 +123,20 @@ class PanelExtras {
         if (reason != "")
             return reason
         if (p.resultRows + rows.Length > store.MaxResultRows) {
+            res["truncated"] := true
             store.Limit(p, "results", "Limite de " store.MaxResultRows " linhas somadas dos resultados atingido; linhas novas descartadas.")
             return ""
         }
-        cost := PanelCheck.Cost(rows)
+        cost := PanelExtras.RowsCost(rows)
         if !store.CanCharge(p, cost) {
+            res["truncated"] := true
             store.Limit(p, "results", "Limite de memória do painel atingido; linhas novas descartadas.")
             return ""
         }
-        store.Charge(p, cost)
         p.resultRows += rows.Length
         for r in rows
             res["rows"].Push(r)
+        store.Charge(p, cost)
         PanelExtras.Announce(store, p, res)
         return ""
     }
@@ -133,7 +156,7 @@ class PanelExtras {
     }
 
     static Info(res) => Map("id", res["id"], "title", res["title"], "row_count", res["rows"].Length,
-        "summary", res["summary"], "incompleto", Jsn.Bool(res["incompleto"]))
+        "summary", res["summary"], "incompleto", Jsn.Bool(res["incompleto"]), "truncated", Jsn.Bool(res["truncated"]))
 
     static Announce(store, p, res) {
         store.Emit(p, Map("op", "result", "result", PanelExtras.Info(res)))
@@ -143,7 +166,7 @@ class PanelExtras {
         out := []
         for r in p.results {
             out.Push(Map("id", r["id"], "title", r["title"], "columns", r["columns"], "status_column", r["status_column"],
-                "rows", r["rows"], "summary", r["summary"], "incompleto", Jsn.Bool(r["incompleto"])))
+                "rows", r["rows"], "summary", r["summary"], "incompleto", Jsn.Bool(r["incompleto"]), "truncated", Jsn.Bool(r["truncated"])))
         }
         return out
     }
@@ -162,9 +185,11 @@ class PanelExtras {
         if p.promptSeen.Has(id)
             return "pergunta repetida"
         if (p.prompts.Length >= PanelStore.MaxPrompts) {
-            store.Send(p.botId, "prompt_reply", Map("prompt_id", id, "answer", Jsn.Bool(false)))
+            PanelExtras.AutoDecline(store, p, id)
             return "perguntas pendentes demais"
         }
+        if (p.promptSeen.Count >= PanelExtras.MaxSeen)
+            return "perguntas demais na execução"
         if !store.CanCharge(p, PanelCheck.Cost(prompt)) {
             store.Limit(p, "prompts", "Limite de memória do painel atingido; pergunta descartada.")
             return ""
@@ -174,6 +199,14 @@ class PanelExtras {
         p.prompts.Push(prompt)
         store.Emit(p, Map("op", "prompt", "prompt", prompt))
         return ""
+    }
+
+    ; O SDK recebe answer:false, mas so ate N vezes por execucao (depois descarta em silencio).
+    static AutoDecline(store, p, id) {
+        if (p.autoDeclines >= PanelExtras.MaxAutoDeclines)
+            return
+        p.autoDeclines += 1
+        store.Send(p.botId, "prompt_reply", Map("prompt_id", id, "answer", Jsn.Bool(false)))
     }
 
     ; Campos da pergunta dentro dos limites, ou "" se faltar a mensagem ou passar do limite.

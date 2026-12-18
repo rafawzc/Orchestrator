@@ -69,11 +69,20 @@ class Router {
         try {
             res := this.Dispatch(req, respond)
         } catch as e {
-            this.ctx.Log("rota " req.Get("method", "") " " req.Get("path", "") ": " e.Message " (" e.What ")")
+            this.ctx.Log("rota " req.Get("method", "") " " Router.LogPath(req.Get("path", "")) ": " e.Message " (" e.What ")")
             res := Router.Err(500, "Não foi possível executar a ação; veja os logs do bot.")
         }
         if IsObject(res)
             respond(res)
+    }
+
+    ; Caminho para o log: rotas do painel mostram so o modelo (os ids vem do bot e podem ter dado).
+    static LogPath(path) {
+        if RegExMatch(path, "^/api/bots/[^/]+/panel$")
+            return "/api/bots/{id}/panel"
+        if RegExMatch(path, "^/api/bots/[^/]+/prompts/")
+            return "/api/bots/{id}/prompts/{pid}"
+        return path
     }
 
     ; Versao sincrona (testes): espera a resposta chegar.

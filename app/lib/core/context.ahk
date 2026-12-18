@@ -35,6 +35,8 @@ class AppContext {
         this.panels := PanelStore(this.pub)
         this.panels.Sender := (botId, cmd, args) => IsObject(this.panelSend) ? (this.panelSend)(botId, cmd, args) : false
         this.panels.Warn := (botId, execId, text) => this.runner.LogRun(Map("bot_id", botId, "id", execId), "WARN", text)
+        this.panels.Logf := (t) => this.Log(t)
+        this.panels.Kill := (botId) => this.runner.Stop(botId)
         this.runner.panels := this.panels
         this.chains := Chains(this.cfg, this.store, this.runner, this.pub, (id) => IsObject(this.catalog.Lookup(id)), (id) => this.catalog.HasUi(id))
         this.lastPrune := Tempo.Epoch()

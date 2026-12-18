@@ -12,34 +12,60 @@ class PanelBatcher {
     static MaxRows := 500
     static MaxBytes := 1048576
     static MaxLogEntries := 200
+    static MaxItems := 5000      ; operacoes cruas pendentes por painel; acima disso vira resync
 
     __New() {
         this.groups := Map()
+        this.flushing := false
     }
 
     ; d: {bot_id, execution_id, seq, op}
     Add(d) {
         key := d["bot_id"] "|" d["execution_id"]
         if !this.groups.Has(key)
-            this.groups[key] := Map("bot_id", d["bot_id"], "execution_id", d["execution_id"], "last", "", "items", [])
-        this.groups[key]["items"].Push(d)
+            this.groups[key] := Map("bot_id", d["bot_id"], "execution_id", d["execution_id"], "last", "", "items", [], "tail", 0, "overflow", false)
+        g := this.groups[key]
+        g["tail"] := d["seq"]
+        if (g["items"].Length >= PanelBatcher.MaxItems) {
+            g["overflow"] := true   ; descarta a operacao crua: o lote sai como resync
+            return
+        }
+        g["items"].Push(d)
     }
 
-    ; Devolve os eventos (dados de "panel") dos grupos com operacoes pendentes.
+    ; Depois de uma falha ao agrupar: o proximo lote de cada painel sai como resync (a UI busca a foto).
+    MarkLost() {
+        for key, g in this.groups
+            g["last"] := -1
+    }
+
+    ; Devolve os eventos (dados de "panel") dos grupos com operacoes pendentes. Nao reentra: uma
+    ; chamada aninhada (timer no meio de outra) devolve vazio.
     Flush() {
+        if this.flushing
+            return []
+        this.flushing := true
         out := []
         finished := []
-        for key, g in this.groups {
-            items := g["items"]
-            if (items.Length = 0)
-                continue
-            g["items"] := []
-            out.Push(this.Build(g, items))
-            if PanelBatcher.HasEnded(items)
-                finished.Push(key)
+        try {
+            keys := []
+            for key in this.groups
+                keys.Push(key)
+            for key in keys {
+                g := this.groups[key]
+                items := g["items"]
+                if (items.Length = 0)
+                    continue
+                g["items"] := []
+                out.Push(this.Build(g, items))
+                if PanelBatcher.HasEnded(items)
+                    finished.Push(key)
+            }
+            for key in finished
+                this.groups.Delete(key)
+        } finally {
+            this.flushing := false
         }
-        for key in finished
-            this.groups.Delete(key)
         return out
     }
 
@@ -59,6 +85,11 @@ class PanelBatcher {
         for it in items {
             gap := gap || it["seq"] != prev + 1
             prev := it["seq"]
+        }
+        if g["overflow"] {
+            gap := true
+            last := g["tail"]
+            g["overflow"] := false
         }
         g["last"] := last
         data := Map("bot_id", g["bot_id"], "execution_id", g["execution_id"], "seq_from", first, "seq_to", last)
