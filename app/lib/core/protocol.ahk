@@ -7,10 +7,15 @@ class Protocol {
     static MaxItemsPerLine := 1000000
     static MaxItemsPerRun := 10000000
 
+    static TruncMark := " …[linha truncada]"
+
     ; Interpreta uma linha. Devolve um Map com: kind ("text", "heartbeat", "log", "state",
-    ; "items", "itemsFailed", "done"), level, text, count, key, value, doneOk.
+    ; "items", "itemsFailed", "done", "panel", "panelInvalid"), level, text, count, key, value,
+    ; doneOk, panel ("ui", "result", "prompt", "ack"), data, reason.
     static Parse(line) {
         trimmed := Trim(line, " `t`r`n")
+        if RegExMatch(trimmed, "i)^(ORCH_UI|ORCH_RESULT|ORCH_PROMPT|ORCH_ACK)(?![A-Za-z0-9_])", &pm)
+            return Protocol.ParsePanel(StrUpper(pm[1]), Trim(SubStr(trimmed, pm.Len[0] + 1), " `t`r`n"))
         sp := InStr(trimmed, " ")
         word := sp ? SubStr(trimmed, 1, sp - 1) : trimmed
         rest := sp ? Trim(SubStr(trimmed, sp + 1), " `t`r`n") : ""
@@ -28,6 +33,25 @@ class Protocol {
         }
         return Map("kind", "text", "level", Protocol.GuessLevel(trimmed), "text", trimmed)
     }
+
+    ; ORCH_UI/RESULT/PROMPT/ACK: dado real do painel (classe B). Conteudo invalido, truncado ou que
+    ; nao seja objeto JSON NUNCA vira texto de log: so devolve um motivo fixo, sem o conteudo.
+    static ParsePanel(word, rest) {
+        kind := StrLower(SubStr(word, 6))
+        if (rest = "")
+            return Protocol.PanelInvalid(kind, "conteúdo ausente")
+        if (SubStr(rest, -StrLen(Protocol.TruncMark)) = Protocol.TruncMark)
+            return Protocol.PanelInvalid(kind, "linha truncada")
+        obj := ""
+        try obj := Jsn.Load(rest)
+        if !IsObject(obj)
+            return Protocol.PanelInvalid(kind, "JSON inválido")
+        if (Type(obj) != "Map")
+            return Protocol.PanelInvalid(kind, "conteúdo não é um objeto")
+        return Map("kind", "panel", "panel", kind, "data", obj)
+    }
+
+    static PanelInvalid(kind, reason) => Map("kind", "panelInvalid", "panel", kind, "reason", reason)
 
     static ParseState(rest) {
         try {

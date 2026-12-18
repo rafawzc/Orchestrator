@@ -75,6 +75,9 @@ class RunnerOutput {
                 r.lastBeatIso := entry["ts"]
                 r.beatAlerted := false
                 return
+            case "panel", "panelInvalid":
+                this.OnPanel(r, msg)
+                return
             case "state":
                 err := msg["hasValue"] ? this.m.st.SetBotState(r.exec["bot_id"], msg["key"], msg["value"]) : "estado: JSON inválido"
                 if (err = "")
@@ -104,6 +107,17 @@ class RunnerOutput {
                 entry["source"] := "sdk"
         }
         this.LimitLogs(r, entry)
+    }
+
+    ; ORCH_UI/RESULT/PROMPT/ACK vao so para o painel (dado real, em memoria). O que nao der para aplicar
+    ; vira UM aviso fixo por tipo e execucao, sem o conteudo.
+    OnPanel(r, msg) {
+        reason := IsObject(this.m.panels) ? this.m.panels.Handle(r.exec["bot_id"], r.exec["id"], msg) : "painel indisponível"
+        if (reason = "" || r.panelWarned.Has(msg["panel"]))
+            return
+        r.panelWarned[msg["panel"]] := true
+        entry := this.Entry(r, "WARN", "ORCH_" StrUpper(msg["panel"]) " inválido: " reason, "orchestrator")
+        r.batch.Push(entry)
     }
 
     ; Soma itens respeitando o teto por execucao. Devolve o aviso (so na primeira vez) ou "".

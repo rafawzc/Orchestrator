@@ -41,6 +41,7 @@ class BotRun {
         this.saved := false
         this.errCount := 0
         this.onFinish := []
+        this.panelWarned := Map()
         this.batch := []
         this.lastFlush := A_TickCount
         this.progressDirty := false
@@ -74,6 +75,7 @@ class Runner {
         this.lastWatch := 0
         this.ahkFn := () => RunnerCmd.FindAhk(this.cfg)
         this.Logf := 0
+        this.panels := ""   ; PanelStore (opcional): recebe ORCH_UI/RESULT/PROMPT/ACK de bots com ui
         this.out := RunnerOutput(this)
     }
 
@@ -128,6 +130,8 @@ class Runner {
             failure.execId := r.exec["id"]
             throw failure
         }
+        if (IsObject(this.panels) && bot.Has("ui") && Type(bot["ui"]) = "Map")
+            this.panels.Begin(botId, r.exec["id"], bot["ui"])
         return r.exec.Clone()
     }
 
@@ -355,6 +359,8 @@ class Runner {
                 try this.st.FinishExecution(e)
             }
         } finally {
+            if IsObject(this.panels)
+                try this.panels.End(r.bot["id"], r.exec["id"], e.Get("status", ""))
             this.runs.Delete(r.bot["id"])
             try r.proc.Close()
             for cb in r.onFinish {

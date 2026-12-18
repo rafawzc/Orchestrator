@@ -4,6 +4,7 @@
 #Include "%A_LineFile%\..\store.ahk"
 #Include "%A_LineFile%\..\discovery.ahk"
 #Include "%A_LineFile%\..\runner.ahk"
+#Include "%A_LineFile%\..\panel_store.ahk"
 #Include "%A_LineFile%\..\chains.ahk"
 #Include "%A_LineFile%\..\handoff.ahk"
 #Include "%A_LineFile%\..\applog.ahk"
@@ -30,6 +31,11 @@ class AppContext {
         this.catalog := Catalog(this.cfg)
         this.runner := Runner(this.cfg, this.store, this.pub, (id) => this.catalog.Lookup(id))
         this.runner.Logf := (t) => this.Log(t)
+        this.panelSend := 0      ; (botId, cmd, args) => bool: entrega um comando ao stdin do bot (passo 2)
+        this.panels := PanelStore(this.pub)
+        this.panels.Sender := (botId, cmd, args) => IsObject(this.panelSend) ? (this.panelSend)(botId, cmd, args) : false
+        this.panels.Warn := (botId, execId, text) => this.runner.LogRun(Map("bot_id", botId, "id", execId), "WARN", text)
+        this.runner.panels := this.panels
         this.chains := Chains(this.cfg, this.store, this.runner, this.pub, (id) => IsObject(this.catalog.Lookup(id)), (id) => this.catalog.HasUi(id))
         this.lastPrune := Tempo.Epoch()
         this.lastDiscovery := Tempo.Epoch()
@@ -46,6 +52,11 @@ class AppContext {
         if (now - this.lastDiscovery >= this.cfg.DiscoveryIntervalSec) {
             this.lastDiscovery := now
             this.catalog.Refresh()
+        }
+        try {
+            this.panels.Watch()
+        } catch as e {
+            this.Log("painel: manutenção falhou: " e.Message)
         }
         if (now - this.lastPrune >= 900)
             this.PruneNow()

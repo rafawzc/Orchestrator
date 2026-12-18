@@ -3,6 +3,7 @@
 #Include "%A_LineFile%\..\routes_bots.ahk"
 #Include "%A_LineFile%\..\routes_data.ahk"
 #Include "%A_LineFile%\..\routes_system.ahk"
+#Include "%A_LineFile%\..\routes_panel.ahk"
 ; Recebe {method, path, query, body} e devolve {status, body} (contrato em docs\BRIDGE.md
 ; e API-referencia-go.md). Sem rede: nao ha token, cookie, Host nem Origin.
 
@@ -34,6 +35,9 @@ class Router {
             ["POST", "^/api/bots/" id "/stop$", (c, r) => BotRoutes.Stop(c, r)],
             ["POST", "^/api/bots/" id "/restart$", (c, r) => BotRoutes.Restart(c, r)],
             ["PUT", "^/api/bots/" id "/settings$", (c, r) => BotRoutes.Settings(c, r)],
+            ["GET", "^/api/bots/" id "/panel$", (c, r) => PanelRoutes.Snapshot(c, r)],
+            ["DELETE", "^/api/bots/" id "/panel$", (c, r) => PanelRoutes.Close(c, r)],
+            ["POST", "^/api/bots/" id "/prompts/" id "$", (c, r) => PanelRoutes.Reply(c, r)],
             ["GET", "^/api/executions$", (c, r) => DataRoutes.Executions(c, r)],
             ["GET", "^/api/logs$", (c, r) => DataRoutes.Logs(c, r)],
             ["GET", "^/api/alerts$", (c, r) => DataRoutes.Alerts(c, r)],

@@ -15,5 +15,6 @@
 #Include "%A_LineFile%\..\test_bridge.ahk"
 #Include "%A_LineFile%\..\test_panel_schema.ahk"
 #Include "%A_LineFile%\..\test_hardening.ahk"
+#Include "%A_LineFile%\..\test_panel.ahk"
 
 ExitApp(RunAllTests())
