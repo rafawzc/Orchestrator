@@ -51,7 +51,7 @@ class BotRoutes {
         v["ui"] := IsObject(b["ui"]) ? b["ui"] : Jsn.Null
         v["ui_error"] := b["ui_error"] != "" ? b["ui_error"] : Jsn.Null
         v["has_settings"] := Jsn.Bool(IsObject(b["settings"]))
-        v["config_missing"] := []  ; TODO passo 4: ids required sem valor, lidos da configuracao salva
+        v["config_missing"] := IsObject(b["settings"]) ? ctx.botConfig.Missing(b["id"], b["settings"]) : []
         v["panel_open"] := Jsn.Bool(ctx.panels.Has(b["id"]))
     }
 
@@ -100,6 +100,9 @@ class BotRoutes {
     }
 
     static Start(ctx, req) {
+        refused := ConfigRoutes.MissingResponse(ctx, ctx.catalog.Lookup(req.params[1]))
+        if IsObject(refused)
+            return refused
         try {
             return Router.Res(200, Map("execution", ctx.runner.Start(req.params[1], { trigger: "manual" })))
         } catch as e {
@@ -121,6 +124,9 @@ class BotRoutes {
         id := req.params[1]
         if !IsObject(ctx.catalog.Lookup(id))
             return Router.Err(404, "Bot não encontrado.")
+        refused := ConfigRoutes.MissingResponse(ctx, ctx.catalog.Lookup(id))
+        if IsObject(refused)
+            return refused
         respond := req.respond
         ctx.runner.Restart(id, (exec, err) => BotRoutes.RestartDone(respond, exec, err))
         return ""

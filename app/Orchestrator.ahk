@@ -81,6 +81,9 @@ StartWebView(g, dataDir, root) {
         s.AreDevToolsEnabled := false
         s.AreDefaultContextMenusEnabled := false
         s.IsStatusBarEnabled := false
+        ; Segredos sao digitados na interface: o navegador nao deve oferecer salvar senha nem autopreencher.
+        try s.IsPasswordAutosaveEnabled := false
+        try s.IsGeneralAutofillEnabled := false
         s.IsZoomControlEnabled := false
         appWv.SetVirtualHostNameToFolderMapping("orchestrator.app", A_ScriptDir "\web", 1)
         appWv.add_WebMessageReceived(OnWebMessage)
