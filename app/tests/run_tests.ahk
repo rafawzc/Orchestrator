@@ -14,5 +14,6 @@
 #Include "%A_LineFile%\..\test_router.ahk"
 #Include "%A_LineFile%\..\test_bridge.ahk"
 #Include "%A_LineFile%\..\test_hardening.ahk"
+#Include "%A_LineFile%\..\test_sdk.ahk"
 
 ExitApp(RunAllTests())
