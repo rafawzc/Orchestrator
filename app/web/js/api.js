@@ -2,10 +2,11 @@
 // {kind:"req", id, method, path, query, body}; a resposta {kind:"res", id, status, body}
 // resolve a Promise com o corpo ou rejeita com ApiError quando status >= 400.
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, details) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.details = Array.isArray(details) ? details : [];
   }
 }
 
@@ -45,7 +46,7 @@ function onMessage(ev) {
   if (!entry) return;
   pending.delete(msg.id);
   clearTimeout(entry.timer);
-  if (Number(msg.status) >= 400) entry.reject(new ApiError(errorText(msg), Number(msg.status)));
+  if (Number(msg.status) >= 400) entry.reject(new ApiError(errorText(msg), Number(msg.status), msg.body && msg.body.details));
   else entry.resolve(msg.body === undefined ? null : msg.body);
 }
 
@@ -112,6 +113,9 @@ export const api = {
   refreshBots: () => request('POST', '/api/bots/refresh'),
   botAction: (id, action) => request('POST', `/api/bots/${enc(id)}/${action}`),
   saveBotSettings: (id, settings) => request('PUT', `/api/bots/${enc(id)}/settings`, { body: settings }),
+  // Configurações do bot (schema em bot.json > settings). Segredos voltam só como {has_value:true}.
+  getConfig: (id) => request('GET', `/api/bots/${enc(id)}/config`),
+  putConfig: (id, values) => request('PUT', `/api/bots/${enc(id)}/config`, { body: { values } }),
   executions: (query) => request('GET', '/api/executions', { query }),
   // since = último id de log já recebido; o host devolve só os mais novos.
   logs: (query) => request('GET', '/api/logs', { query }),
@@ -130,5 +134,11 @@ export const api = {
     const base64 = await readBase64(file);
     return request('POST', `/api/handoff/${enc(bot)}/upload`, { body: { name: file.name, base64 } });
   },
+  // Painel de bot (protocolo 2). Ver docs/BOT-PANEL.md.
+  panel: (id) => request('GET', `/api/bots/${enc(id)}/panel`),
+  closePanel: (id) => request('DELETE', `/api/bots/${enc(id)}/panel`),
+  command: (id, name, args) => request('POST', `/api/bots/${enc(id)}/commands`, { body: { name, args: args || {} } }),
+  answerPrompt: (id, promptId, answer) => request('POST', `/api/bots/${enc(id)}/prompts/${enc(promptId)}`, { body: { answer: Boolean(answer) } }),
+  copyText: (text) => request('POST', '/api/clipboard', { body: { text } }),
   moveFile: (bot, from, to, name) => request('POST', `/api/handoff/${enc(bot)}/move`, { body: { from, to, name } }),
 };

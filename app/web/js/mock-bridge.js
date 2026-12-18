@@ -3,6 +3,9 @@
 // chrome.webview real e a URL tem ?mock=1 (ou localStorage.orchMock). No app, nunca carrega.
 // Cenários extras: ?mock=1&scenario=empty (sem dados) e ?mock=1&scenario=error (todas as rotas falham).
 
+import { PANEL_BOT_DEFS, PANEL_MESSAGES, createPanelMock } from './mock-panel.js';
+import { createConfigMock, SETTINGS_RELATORIO } from './mock-config.js';
+
 const SCENARIO = new URLSearchParams(location.search).get('scenario') || '';
 const DAY_MS = 86400000;
 const MINUTE = 60000;
@@ -31,7 +34,8 @@ const BOT_DEFS = [
   { id: 'cadastro-clientes', name: 'Cadastro de Clientes', version: '3.0.2', type: 'AutoHotkey v2', description: 'Lê as fichas da caixa de entrada e cadastra cada cliente no sistema.', minutes_saved: 20, minutes_per_item: 2, timeout_seconds: 3600, base: { runs: 5, items: 21, ok: 0.92 }, mode: 'misto' },
   { id: 'extrator-boletos', name: 'Extrator de Boletos', version: '1.2.5', type: 'AutoHotkey v2', description: 'Extrai valor, vencimento e beneficiário dos boletos em PDF.', minutes_saved: 0, minutes_per_item: 0.9, timeout_seconds: 900, base: { runs: 8, items: 26, ok: 0.95 }, mode: 'medido' },
   { id: 'backup-planilhas', name: 'Backup de Planilhas', version: '1.0.7', type: 'AutoHotkey v2', description: 'Copia as planilhas críticas para a pasta de rede.', minutes_saved: 12, minutes_per_item: 0, timeout_seconds: 300, base: { runs: 4, items: 0, ok: 0.75 }, mode: 'estimado' },
-].map((def) => ({ ...def, settingsMode: def.mode }));
+  ...PANEL_BOT_DEFS, // bots de exemplo com painel (protocolo 2): ver mock-panel.js
+].map((def) => ({ ...def, settingsMode: def.mode, ...(def.id === 'relatorio-diario' ? { settings: SETTINGS_RELATORIO } : {}) })); // relatorio: bot sem painel, só com configurações
 
 const MESSAGES = {
   'conciliador-nfe': [['INFO', 'Lendo lote de notas da caixa de entrada'], ['INFO', 'NF-e 35241103 conciliada com o pedido 88412'], ['INFO', 'NF-e 35241104 conciliada com o pedido 88413'], ['DEBUG', 'Cache do ERP renovado (214 registros)'], ['WARN', 'Divergência de R$ 12,40 na NF-e 35241107'], ['INFO', 'Item processado: 1 nota']],
@@ -39,6 +43,7 @@ const MESSAGES = {
   'cadastro-clientes': [['INFO', 'Ficha lida: cliente ***.***.***-09'], ['INFO', 'Cadastro criado no sistema'], ['WARN', 'Telefone sem DDD, usando o da cidade'], ['INFO', 'Item processado: 1 cliente']],
   'extrator-boletos': [['INFO', 'Abrindo PDF boleto-0412.pdf'], ['INFO', 'Valor R$ 1.240,00, vencimento 12/12'], ['DEBUG', 'OCR com confiança 0,98'], ['INFO', 'Item processado: 1 boleto']],
   'backup-planilhas': [['INFO', 'Copiando vendas.xlsx'], ['INFO', 'Copiando estoque.xlsx'], ['ERROR', 'Falha ao acessar \\\\servidor\\backup: caminho de rede indisponível'], ['INFO', 'Nova tentativa em 30 s']],
+  ...PANEL_MESSAGES,
 };
 
 // ---- estado -----------------------------------------------------------------------------
@@ -156,8 +161,8 @@ function botView(bot) {
   const w = sumDays(dayStats.get(bot.id));
   const cur = running.get(bot.id) || null;
   const last = executions.find((e) => e.bot_id === bot.id && e.status !== 'running') || null;
-  const { base, mode, settingsMode, ...pub } = bot;
-  return { ...pub, running: Boolean(cur), current: cur, last, last_beat: cur ? iso(Date.now() - 2000) : last ? last.finished_at : null, week: { runs: w.runs, success_rate: w.runs ? w.success / w.runs : 0, minutes: minutesOf(w), gain_mode: modeOf(w) } };
+  const { base, mode, settingsMode, settings, ...pub } = bot;
+  return { ...pub, protocol: bot.ui ? 2 : 1, ui: bot.ui || null, ui_error: null, has_settings: configMock.hasSettings(bot.id), config_missing: configMock.missing(bot.id), panel_open: panelMock.isOpen(bot.id), running: Boolean(cur), current: cur, last, last_beat: cur ? iso(Date.now() - 2000) : last ? last.finished_at : null, week: { runs: w.runs, success_rate: w.runs ? w.success / w.runs : 0, minutes: minutesOf(w), gain_mode: modeOf(w) } };
 }
 
 const systemInfo = () => ({ version: '2.0.0-ahk', started_at: iso(now0 - 3 * 3600000 - 14 * MINUTE), uptime_seconds: Math.round((Date.now() - now0) / 1000) + 3 * 3600 + 14 * 60, ahk_found: true, ahk_name: 'AutoHotkey64.exe', ahk_version: '2.0.19', ahk_installed: true, webview2_version: '131.0.2903.112', bots: bots.length, running: running.size, detail_retention_hours: 24, stats_days: 7, inbox_retention_days: 7, hourly_cost: hourlyCost, memory_mb: 48.3, persist_error: '', config_warning: '' });
@@ -246,9 +251,9 @@ function runChain(chain) {
 
 // ---- roteador ---------------------------------------------------------------------------
 class HttpError {
-  constructor(status, error) {
+  constructor(status, error, details) {
     this.status = status;
-    this.body = { error };
+    this.body = details ? { error, details } : { error };
   }
 }
 const need = (cond, status, msg) => { if (!cond) throw new HttpError(status, msg); };
@@ -258,9 +263,19 @@ const botById = (id) => {
   return bot;
 };
 
+// ---- painel de bot (simulador do host: mock-panel.js) -----------------------------------
+const panelMock = createPanelMock({ hostEvent, need, HttpError, bots, startExec, finishExec, isRunning: (id) => running.has(id) });
+
+const configMock = createConfigMock({ need, HttpError, bots, isRunning: (id) => running.has(id) });
+
 function route(method, path, query, body) {
   need(SCENARIO !== 'error', 500, 'Falha simulada pelo modo de desenvolvimento (scenario=error).');
   const parts = path.replace(/^\/api\//, '').split('/');
+  configMock.checkStart(parts);
+  const configReply = configMock.route(method, parts, body);
+  if (configReply !== undefined) return configReply;
+  const panelReply = panelMock.route(method, parts, body); // rotas do painel e do clipboard
+  if (panelReply !== undefined) return panelReply;
   const [root, id, action] = parts;
   const key = `${method} ${root}`;
   switch (key) {
