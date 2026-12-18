@@ -41,6 +41,9 @@ class BotRun {
         this.saved := false
         this.errCount := 0
         this.onFinish := []
+        this.panelWarned := Map()
+        this.panelWindow := 0
+        this.panelLines := 0
         this.batch := []
         this.lastFlush := A_TickCount
         this.progressDirty := false
@@ -57,6 +60,7 @@ class Runner {
     static MaxLineBytes := 65536
     static MaxBytesPerTick := 1048576
     static PumpMs := 100
+    static MaxPanelLinesPerSec := 3000
 
     ; lookup(id) devolve o bot (Map) ou "". pub tem Publish(kind, data).
     __New(cfg, store, pub, lookup) {
@@ -74,6 +78,7 @@ class Runner {
         this.lastWatch := 0
         this.ahkFn := () => RunnerCmd.FindAhk(this.cfg)
         this.Logf := 0
+        this.panels := ""   ; PanelStore (opcional): recebe ORCH_UI/RESULT/PROMPT/ACK de bots com ui
         this.out := RunnerOutput(this)
     }
 
@@ -128,6 +133,8 @@ class Runner {
             failure.execId := r.exec["id"]
             throw failure
         }
+        if (IsObject(this.panels) && bot.Has("ui") && Type(bot["ui"]) = "Map")
+            this.panels.Begin(botId, r.exec["id"], bot["ui"])
         return r.exec.Clone()
     }
 
@@ -355,6 +362,8 @@ class Runner {
                 try this.st.FinishExecution(e)
             }
         } finally {
+            if IsObject(this.panels)
+                try this.panels.End(r.bot["id"], r.exec["id"], e.Get("status", ""))
             this.runs.Delete(r.bot["id"])
             try r.proc.Close()
             for cb in r.onFinish {

@@ -75,6 +75,9 @@ class RunnerOutput {
                 r.lastBeatIso := entry["ts"]
                 r.beatAlerted := false
                 return
+            case "panel", "panelInvalid":
+                this.OnPanel(r, msg)
+                return
             case "state":
                 err := msg["hasValue"] ? this.m.st.SetBotState(r.exec["bot_id"], msg["key"], msg["value"]) : "estado: JSON inválido"
                 if (err = "")
@@ -104,6 +107,36 @@ class RunnerOutput {
                 entry["source"] := "sdk"
         }
         this.LimitLogs(r, entry)
+    }
+
+    ; ORCH_UI/RESULT/PROMPT/ACK vao so para o painel (dado real, em memoria). O que nao der para aplicar
+    ; vira UM aviso fixo por tipo e execucao, sem o conteudo.
+    OnPanel(r, msg) {
+        if !this.PanelRateOk(r) {
+            this.WarnPanelOnce(r, "rate", "Linhas do painel acima do limite por segundo; o excedente é descartado")
+            return
+        }
+        reason := IsObject(this.m.panels) ? this.m.panels.Handle(r.exec["bot_id"], r.exec["id"], msg) : "painel indisponível"
+        if (reason != "")
+            this.WarnPanelOnce(r, msg["panel"], "ORCH_" StrUpper(msg["panel"]) " inválido: " reason)
+    }
+
+    ; Linhas do painel nao passam pelo LimitLogs: teto por execucao e por segundo.
+    PanelRateOk(r) {
+        tick := A_TickCount
+        if (tick - r.panelWindow >= 1000) {
+            r.panelWindow := tick
+            r.panelLines := 0
+        }
+        r.panelLines += 1
+        return r.panelLines <= Runner.MaxPanelLinesPerSec
+    }
+
+    WarnPanelOnce(r, key, text) {
+        if r.panelWarned.Has(key)
+            return
+        r.panelWarned[key] := true
+        r.batch.Push(this.Entry(r, "WARN", text, "orchestrator"))
     }
 
     ; Soma itens respeitando o teto por execucao. Devolve o aviso (so na primeira vez) ou "".

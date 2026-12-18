@@ -3,6 +3,7 @@
 #Include "%A_LineFile%\..\routes_bots.ahk"
 #Include "%A_LineFile%\..\routes_data.ahk"
 #Include "%A_LineFile%\..\routes_system.ahk"
+#Include "%A_LineFile%\..\routes_panel.ahk"
 ; Recebe {method, path, query, body} e devolve {status, body} (contrato em docs\BRIDGE.md
 ; e API-referencia-go.md). Sem rede: nao ha token, cookie, Host nem Origin.
 
@@ -34,6 +35,9 @@ class Router {
             ["POST", "^/api/bots/" id "/stop$", (c, r) => BotRoutes.Stop(c, r)],
             ["POST", "^/api/bots/" id "/restart$", (c, r) => BotRoutes.Restart(c, r)],
             ["PUT", "^/api/bots/" id "/settings$", (c, r) => BotRoutes.Settings(c, r)],
+            ["GET", "^/api/bots/" id "/panel$", (c, r) => PanelRoutes.Snapshot(c, r)],
+            ["DELETE", "^/api/bots/" id "/panel$", (c, r) => PanelRoutes.Close(c, r)],
+            ["POST", "^/api/bots/" id "/prompts/" id "$", (c, r) => PanelRoutes.Reply(c, r)],
             ["GET", "^/api/executions$", (c, r) => DataRoutes.Executions(c, r)],
             ["GET", "^/api/logs$", (c, r) => DataRoutes.Logs(c, r)],
             ["GET", "^/api/alerts$", (c, r) => DataRoutes.Alerts(c, r)],
@@ -65,11 +69,20 @@ class Router {
         try {
             res := this.Dispatch(req, respond)
         } catch as e {
-            this.ctx.Log("rota " req.Get("method", "") " " req.Get("path", "") ": " e.Message " (" e.What ")")
+            this.ctx.Log("rota " req.Get("method", "") " " Router.LogPath(req.Get("path", "")) ": " e.Message " (" e.What ")")
             res := Router.Err(500, "Não foi possível executar a ação; veja os logs do bot.")
         }
         if IsObject(res)
             respond(res)
+    }
+
+    ; Caminho para o log: rotas do painel mostram so o modelo (os ids vem do bot e podem ter dado).
+    static LogPath(path) {
+        if RegExMatch(path, "^/api/bots/[^/]+/panel$")
+            return "/api/bots/{id}/panel"
+        if RegExMatch(path, "^/api/bots/[^/]+/prompts/")
+            return "/api/bots/{id}/prompts/{pid}"
+        return path
     }
 
     ; Versao sincrona (testes): espera a resposta chegar.

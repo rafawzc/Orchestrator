@@ -1,11 +1,13 @@
 #Requires AutoHotkey v2.0
 #Include "%A_LineFile%\..\router.ahk"
+#Include "%A_LineFile%\..\panel_batch.ahk"
 ; Liga as mensagens do WebView2 ao roteador (contrato em docs\BRIDGE.md).
 ;
 ;   JS -> AHK  {kind:"req", id, method, path, query, body}
 ;   AHK -> JS  {kind:"res", id, status, body}
 ;   AHK -> JS  {kind:"event", type:"execution"|"progress"|"alert"|"chain"|"system", data}
 ;   AHK -> JS  {kind:"event", type:"logs", data:[LogEntry, ...]}  (lotes de ate 200, a cada ~300 ms)
+;   AHK -> JS  {kind:"event", type:"panel", data:{bot_id, execution_id, seq_from, seq_to, resync?, ops}}  (~300 ms por painel)
 ;
 ; A ponte nao conhece o WebView2: recebe a funcao post(textoJson) que o entrega a pagina.
 ; E tambem o "publicador" (Publish) que o Runner, as cadeias e as rotas usam.
@@ -21,6 +23,9 @@ class Bridge {
         this.logBuf := []
         this.flushFn := ObjBindMethod(this, "FlushLogs")
         this.timerOn := false
+        this.panelBatch := PanelBatcher()
+        this.panelFn := ObjBindMethod(this, "FlushPanels")
+        this.panelTimerOn := false
     }
 
     static Origin := "https://orchestrator.app/"
@@ -69,6 +74,10 @@ class Bridge {
     ; Chamado pelo Runner, pelas cadeias e pelas rotas. Logs vao em lote; o resto, na hora
     ; (depois de entregar os logs pendentes, para manter a ordem).
     Publish(kind, data) {
+        if (kind = "panel") {
+            this.PublishPanel(data)
+            return
+        }
         if (kind = "log") {
             this.logBuf.Push(data)
             if (this.logBuf.Length >= Bridge.MaxLogsPerMessage)
@@ -78,7 +87,36 @@ class Bridge {
             return
         }
         this.FlushLogs()
+        if (kind = "execution" || kind = "chain")
+            this.FlushPanels()  ; ordem: o fim da execucao nunca passa na frente das ultimas operacoes do painel
         this.Send(Map("kind", "event", "type", kind, "data", data))
+    }
+
+    ; Operacoes do painel (dado real, so para a UI): agrupadas por painel a cada ~300 ms (PanelBatcher).
+    ; O conteudo nunca e registrado em log.
+    PublishPanel(op) {
+        this.panelBatch.Add(op)
+        if this.panelTimerOn
+            return
+        this.panelTimerOn := true
+        SetTimer(this.panelFn, -Bridge.LogFlushMs)
+    }
+
+    FlushPanels() {
+        old := Critical("On")
+        if this.panelTimerOn {
+            SetTimer(this.panelFn, 0)
+            this.panelTimerOn := false
+        }
+        try {
+            for ev in this.panelBatch.Flush()
+                this.Send(Map("kind", "event", "type", "panel", "data", ev))
+        } catch {
+            this.panelBatch.MarkLost()
+            if IsObject(this.router)
+                this.router.ctx.Log("ponte: falha ao enviar o lote do painel")  ; texto fixo: nunca o conteudo
+        }
+        Critical(old)
     }
 
     EnsureTimer() {
