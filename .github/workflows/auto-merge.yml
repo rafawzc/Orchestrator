@@ -1,0 +1,25 @@
+# Liga o auto-merge (squash) em toda PR que nao e rascunho e nao vem de fork.
+# O merge so acontece quando os checks exigidos na protecao da main passam (ci.yml).
+# Para segurar uma PR: deixe-a como rascunho ou desligue com `gh pr merge --disable-auto`.
+name: Auto-merge
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  habilitar:
+    name: Habilitar auto-merge
+    if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: gh pr merge --auto --squash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --squash "$PR_URL"
