@@ -268,9 +268,10 @@ respondida; 409 bot não está rodando; 503 fila cheia.
 
 `GET` → 200:
 ```json
-{"values":{"cc":"cobranca@empresa.com","modo_envio":"rascunho","cob_senha":{"has_value":true}},"updated_at":"2026-12-18T14:00:00Z","missing":[]}
+{"schema":{"groups":[...],"fields":[...]},"values":{"cc":"cobranca@empresa.com","modo_envio":"rascunho","cob_senha":{"has_value":true}},"updated_at":"2026-12-18T14:00:00Z","missing":[]}
 ```
-`missing`: ids `required` sem valor. 404 se o bot não existe ou não tem `settings`.
+`schema`: o bloco `settings` normalizado pela validação (seção 4.2), o mesmo formato do `bot.json`; é
+de onde a UI monta o formulário (`GET /api/bots` não traz o esquema de settings). `missing`: ids `required` sem valor. 404 se o bot não existe ou não tem `settings`.
 
 `PUT` corpo `{"values":{...}}`:
 - Campo comum ausente → volta ao `default`.
