@@ -57,6 +57,7 @@ function secretField(def, hasValue, onChange) {
     el: host,
     state: st,
     focus: focusMain,
+    isDisabled: () => disabled,
     wipe,
     setDisabled: (value) => {
       if (value === disabled) return;
@@ -152,7 +153,7 @@ function buildForm(bot, cfg, missing) {
     // Segredos digitados não ficam na memória da tela depois de salvar ou fechar.
     wipe: () => rows.forEach((r) => r.secret && r.secret.wipe()),
     focusFirst: () => {
-      const first = [...rows.values()].find((r) => (r.control && !r.control.disabled) || r.secret);
+      const first = [...rows.values()].find((r) => (r.control && !r.control.disabled) || (r.secret && !r.secret.isDisabled()));
       if (first) focusRow(first);
     },
     isDirty: () => isDirty(initial, snapshot()),
@@ -252,7 +253,17 @@ export function openSettings(bot, { onSaved, missing = [] } = {}) {
 
 // Abre o formulário do bot; ao gravar, chama onSaved (normalmente recarrega a lista).
 export function openBotSettings(bot, onSaved, missing = []) {
-  openSettings(bot, { missing, onSaved: () => { if (onSaved) onSaved(); } });
+  openSettings(bot, {
+    missing,
+    onSaved: (saved) => {
+      // A resposta do PUT já diz o que ainda falta: atualiza na hora, sem esperar a lista recarregar
+      // (senão um "Iniciar" logo depois do salvar ainda veria a pendência antiga e reabriria o formulário).
+      if (saved && Array.isArray(saved.missing)) {
+        for (const b of [bot, state.bots.find((x) => x.id === bot.id)]) if (b) b.config_missing = saved.missing;
+      }
+      if (onSaved) onSaved();
+    },
+  });
 }
 
 // Configuração obrigatória pendente: avisa e abre o formulário em vez de iniciar. true = abriu.
