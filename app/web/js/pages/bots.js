@@ -6,11 +6,10 @@ import * as panels from '../panels.js';
 import { fmtInt, fmtPct, fmtMinutes } from '../format.js';
 import { pageHeader, loadingState, errorState, emptyState, statusPill, gainBadge, timeEl, attempt, field, toast } from '../ui.js';
 import { describeError } from '../panel-fields.js';
-import { openSettings } from '../settings-form.js';
+import { openBotSettings, configBlocksStart, startRejected } from '../settings-form.js';
 
 const MAX_TIMEOUT_S = 604800; // 7 dias; 0 = sem limite
 const RELOAD_DEBOUNCE_MS = 800;
-const STATUS_INVALID = 422;
 
 function metric(label, ...value) {
   return h('div', { class: 'metric' }, h('dt', { text: label }), h('dd', null, ...value));
@@ -66,39 +65,24 @@ function botCard(initial, reload) {
   const panelHost = h('div', { hidden: true });
   let panelBuilt = false;
 
-  const openConfig = (missing) => openSettings(bot, { missing, onSaved: () => reload() });
-  btnSettings.addEventListener('click', () => openConfig([]));
-  // Configuração obrigatória pendente: abre o formulário em vez de iniciar. Devolve true se abriu.
-  const configBlocksStart = () => {
-    const missing = bot.config_missing || [];
-    if (!bot.has_settings || !missing.length) return false;
-    toast('Preencha as configurações obrigatórias antes de iniciar.', 'error');
-    openConfig(missing);
-    return true;
-  };
-  // 422 do host no start (esquema mudou ou a lista estava velha): mostra o formulário.
-  const startRejected = (err) => {
-    if (!bot.has_settings || !err || err.status !== STATUS_INVALID) return false;
-    toast(describeError(err), 'error');
-    openConfig((err.details || []).map((d) => d.field).filter(Boolean));
-    return true;
-  };
+  const afterSaved = () => reload();
+  btnSettings.addEventListener('click', () => openBotSettings(bot, afterSaved));
 
   const act = (action, msg) => async () => {
-    if (action === 'start' && configBlocksStart()) return;
+    if (action === 'start' && configBlocksStart(bot, afterSaved)) return;
     [btnStart, btnStop, btnRestart].forEach((b) => (b.disabled = true));
     try {
       await api.botAction(bot.id, action);
       toast(msg, 'success');
     } catch (err) {
-      if (!(action === 'start' && startRejected(err))) toast(err.message || 'Algo deu errado.', 'error');
+      if (!(action === 'start' && startRejected(bot, err, afterSaved))) toast(err.message || 'Algo deu errado.', 'error');
     }
     await reload();
   };
   // Bot com painel: iniciar abre (ou foca) a aba dele e a sessão nasce lá dentro.
   // Se o início falha (ex.: 422 de configuração obrigatória), mostra o motivo e não deixa aba vazia.
   const startWithPanel = async () => {
-    if (configBlocksStart()) return;
+    if (configBlocksStart(bot, afterSaved)) return;
     [btnStart, btnStop, btnRestart].forEach((b) => (b.disabled = true));
     const wasOpen = panels.isOpen(bot.id);
     panels.open(bot.id);
@@ -107,7 +91,7 @@ function botCard(initial, reload) {
       toast(`${bot.name} iniciado.`, 'success');
       location.hash = `#/bot?id=${encodeURIComponent(bot.id)}`;
     } catch (err) {
-      if (!startRejected(err)) toast(describeError(err), 'error');
+      if (!startRejected(bot, err, afterSaved)) toast(describeError(err), 'error');
       if (!wasOpen && !panels.hasPanel(bot.id)) await panels.close(bot.id);
     } finally {
       update(bot);

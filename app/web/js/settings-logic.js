@@ -12,11 +12,23 @@ export const isSecret = (def) => def.type === 'secret';
 
 const isBlank = (v) => v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
 
+// Igualdade entre o valor lido do DOM (texto) e o do esquema (pode ser número): compara escalares como texto.
+export function sameValue(a, b) {
+  if (a === undefined || a === null || b === undefined || b === null) return a === b;
+  return String(a) === String(b);
+}
+
 // enabled_if: { field, equals }. Compara com o valor atual do outro campo.
 export function isEnabled(def, values) {
   const cond = def.enabled_if;
   if (!cond) return true;
-  return values[cond.field] === cond.equals;
+  return sameValue(values[cond.field], cond.equals);
+}
+
+// Valor que o PUT leva de fato: o digitado, ou o default quando o campo está desabilitado.
+function effectiveValue(def, values) {
+  if (isEnabled(def, values)) return values[def.id];
+  return def.type === 'date' ? resolveDate(def.default) : def.default;
 }
 
 // Valor inicial de cada campo comum: o salvo, ou o default. Segredos nunca entram aqui.
@@ -41,6 +53,10 @@ function numberOf(raw) {
 function typed(def, raw) {
   if (def.type === 'checkbox') return Boolean(raw);
   if (isBlank(raw)) return undefined;
+  if (def.type === 'select') {
+    const option = (def.options || []).find((o) => sameValue(o.value, raw));
+    return option ? option.value : raw; // devolve o valor como está no esquema
+  }
   return def.type === 'number' ? numberOf(raw) : raw;
 }
 
@@ -68,7 +84,7 @@ function checkValue(def, v) {
   switch (def.type) {
     case 'number': return checkNumber(def, v);
     case 'date': return checkDate(def, v);
-    case 'select': return (def.options || []).some((o) => o.value === v) ? '' : `Escolha uma opção válida em "${def.label}".`;
+    case 'select': return (def.options || []).some((o) => sameValue(o.value, v)) ? '' : `Escolha uma opção válida em "${def.label}".`;
     case 'checkbox': return '';
     default: return checkText(def, v);
   }
@@ -105,23 +121,22 @@ export function buildPayload(fields, values, secrets) {
   const out = {};
   for (const def of fields) {
     if (isSecret(def)) {
+      if (!isEnabled(def, values)) continue;
       const s = (secrets || {})[def.id] || {};
       if (s.text) out[def.id] = s.text;
       else if (s.clear) out[def.id] = { clear: true };
       continue;
     }
-    const enabled = isEnabled(def, values);
-    const fallback = def.type === 'date' ? resolveDate(def.default) : def.default;
-    const v = typed(def, enabled ? values[def.id] : fallback);
+    const v = typed(def, effectiveValue(def, values));
     if (v !== undefined) out[def.id] = v;
   }
   return { values: out };
 }
 
-// Mensagens de confirm_on dos campos habilitados cujo valor bate com o gatilho.
+// Mensagens de confirm_on cujo valor efetivo (o mesmo que o PUT leva) bate com o gatilho.
 export function confirmMessages(fields, values) {
   return fields
-    .filter((def) => def.confirm_on && isEnabled(def, values) && values[def.id] === def.confirm_on.equals)
+    .filter((def) => def.confirm_on && !isSecret(def) && sameValue(typed(def, effectiveValue(def, values)), def.confirm_on.equals))
     .map((def) => def.confirm_on.message || `Confirmar "${def.label}"?`);
 }
 

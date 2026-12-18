@@ -95,3 +95,31 @@ test('isDirty compara valores e segredos', () => {
   assert.equal(isDirty(base, { values: { cc: 'a' }, secrets: { senha: { hasValue: true, text: 'x' } } }), true);
   assert.equal(isDirty(base, { values: { cc: 'a' }, secrets: { senha: { hasValue: true, clear: true } } }), true);
 });
+
+test('enabled_if e confirm_on comparam número do esquema com texto do DOM', () => {
+  const fields = [
+    { id: 'nivel', type: 'select', label: 'Nível', options: [{ value: 1, label: 'Um' }, { value: 2, label: 'Dois' }], default: 1, confirm_on: { equals: 2, message: 'Nível 2?' } },
+    { id: 'extra', type: 'text', label: 'Extra', enabled_if: { field: 'nivel', equals: 2 } },
+  ];
+  assert.equal(isEnabled(fields[1], { nivel: '2' }), true);
+  assert.equal(isEnabled(fields[1], { nivel: '1' }), false);
+  assert.deepEqual(confirmMessages(fields, { nivel: '2' }), ['Nível 2?']);
+  assert.deepEqual(validateSettings(fields, { nivel: '2', extra: '' }, {}), []);
+  assert.equal(buildPayload(fields, { nivel: '2' }, {}).values.nivel, 2);
+});
+
+test('confirm_on usa o valor efetivo: campo desabilitado com default que dispara confirma', () => {
+  const fields = [
+    { id: 'modo', type: 'select', label: 'Modo', options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }] },
+    { id: 'auto', type: 'checkbox', label: 'Auto', default: true, enabled_if: { field: 'modo', equals: 'b' }, confirm_on: { equals: true, message: 'Ligar auto?' } },
+  ];
+  assert.deepEqual(confirmMessages(fields, { modo: 'a', auto: false }), ['Ligar auto?']);
+  assert.equal(buildPayload(fields, { modo: 'a', auto: false }, {}).values.auto, true);
+  assert.deepEqual(confirmMessages(fields, { modo: 'b', auto: false }), []);
+});
+
+test('segredo desabilitado fica fora do payload', () => {
+  const fields = [{ id: 'm', type: 'text', label: 'M' }, { id: 's', type: 'secret', label: 'S', enabled_if: { field: 'm', equals: 'x' } }];
+  assert.equal('s' in buildPayload(fields, { m: 'y' }, { s: { text: 'abc' } }).values, false);
+  assert.equal(buildPayload(fields, { m: 'x' }, { s: { text: 'abc' } }).values.s, 'abc');
+});

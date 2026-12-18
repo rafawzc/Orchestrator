@@ -4,12 +4,13 @@
 // (contatos colados, data e arquivo escolhidos), filtros e rolagem continuam como o operador deixou.
 import { h, replace } from '../dom.js';
 import { state, loadBots } from '../state.js';
-import { pageHeader, loadingState, errorState, emptyState, confirmDialog, attempt } from '../ui.js';
+import { describeError } from '../panel-fields.js';
+import { pageHeader, loadingState, errorState, emptyState, confirmDialog, attempt, toast } from '../ui.js';
 import * as panels from '../panels.js';
 import { effectiveState } from '../panel-logic.js';
 import { createWidget, actionButton, statePill } from '../panel-widgets.js';
 import { openResults } from '../panel-results.js';
-import { openSettings } from '../settings-form.js';
+import { openBotSettings, configBlocksStart, startRejected } from '../settings-form.js';
 
 const PAINT_DELAY_MS = 120; // junta vários eventos (lotes de ~300 ms) num único repaint
 const SCROLL_BOXES = '.panel-table, .terminal';
@@ -56,11 +57,12 @@ function createView(bot) {
   const pending = new Set();
 
   const current = () => state.bots.find((b) => b.id === id) || bot; // has_settings pode mudar com a lista
+  const reloadBots = () => loadBots().catch(() => {});
   const paintHead = () => {
     const s = ctx.getSession();
     const live = panels.isLive(s);
     const buttons = [];
-    if (current().has_settings) buttons.push(h('button', { class: 'btn', type: 'button', text: 'Configurações', onclick: () => openSettings(current(), { onSaved: () => loadBots().catch(() => {}) }) }));
+    if (current().has_settings) buttons.push(h('button', { class: 'btn', type: 'button', text: 'Configurações', onclick: () => openBotSettings(current(), reloadBots) }));
     if (ui.results && s.results.some((r) => r.truncated)) buttons.push(h('span', { class: 'tag tag-estimado', title: 'Algumas linhas passaram do limite e foram descartadas.', text: 'Resultado incompleto: limite atingido' }));
     if (ui.results && s.results.length) buttons.push(h('button', { class: 'btn', type: 'button', text: ui.results.label || 'Ver resultados', onclick: () => openResults(id, ui) }));
     if (live) buttons.push(h('button', { class: 'btn btn-danger-ghost', type: 'button', text: 'Encerrar sessão', onclick: endSession }));
@@ -69,7 +71,13 @@ function createView(bot) {
   };
 
   async function startSession() {
-    await attempt(() => panels.startSession(id));
+    const fresh = current();
+    if (configBlocksStart(fresh, reloadBots)) return;
+    try {
+      await panels.startSession(id);
+    } catch (err) {
+      if (!startRejected(fresh, err, reloadBots)) toast(describeError(err), 'error');
+    }
   }
 
   async function endSession() {
