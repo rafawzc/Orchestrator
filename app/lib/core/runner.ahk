@@ -88,7 +88,8 @@ class Runner {
         this.panels := ""   ; PanelStore (opcional): recebe ORCH_UI/RESULT/PROMPT/ACK de bots com ui
         this.out := RunnerOutput(this)
         this.sender := RunnerSend(this)
-        this.ConfigFor := (botId) => Map()   ; passo 4: valores salvos (com segredos) do bot
+        this.ConfigFor := (botId) => Map()   ; valores efetivos (com segredos) do bot; pode lancar
+        this.MissingFor := (botId) => []     ; rotulos de obrigatorios sem valor
     }
 
     ; Ids em execucao -> execucao (com itens ao vivo).
@@ -120,6 +121,13 @@ class Runner {
             throw RunnerError("shutting", "o orquestrador está encerrando")
         if this.runs.Has(botId)
             throw RunnerError("already", "o bot já está em execução")
+        missing := this.MissingFor.Call(botId)
+        if (missing.Length > 0) {
+            names := ""
+            for label in missing
+                names .= (names != "" ? ", " : "") label
+            throw RunnerError("config_missing", "faltam configurações obrigatórias: " names)
+        }
         r := BotRun(bot)
         trigger := opt.HasOwnProp("trigger") && opt.trigger != "" ? opt.trigger : "manual"
         start := Map("bot_id", bot["id"], "bot_name", bot["name"], "trigger", trigger)
@@ -144,8 +152,12 @@ class Runner {
         }
         if (IsObject(this.panels) && bot.Has("ui") && Type(bot["ui"]) = "Map")
             this.panels.Begin(botId, r.exec["id"], bot["ui"])
-        if r.hasStdin
-            this.SendConfig(r)
+        if (r.hasStdin && !this.SendConfig(r)) {
+            this.ForceStop(botId)  ; sem a configuracao o bot nao pode rodar
+            failure := RunnerError("infra", "não foi possível enviar a configuração ao bot")
+            failure.execId := r.exec["id"]
+            throw failure
+        }
         return r.exec.Clone()
     }
 
@@ -262,18 +274,20 @@ class Runner {
         return this.sender.Send(this.runs[botId], cmd, name, args)
     }
 
-    ; Primeira linha do stdin: config com os valores do bot. Falhar aqui nao impede a sessao.
+    ; Primeira linha do stdin: config com os valores do bot. Devolve false se nao deu para montar ou enviar
+    ; (o chamador nao deixa o bot rodar sem configuracao). O log nao carrega a causa (pode citar valores).
     SendConfig(r) {
         botId := r.bot["id"]
         try {
             values := this.ConfigFor.Call(botId)
             id := this.sender.Send(r, "config", "", Map("values", values))
         } catch {
-            this.LogRun(r.exec, "WARN", "Não foi possível enviar a configuração ao bot")
-            return
+            this.LogRun(r.exec, "ERROR", "Não foi possível enviar a configuração ao bot")
+            return false
         }
         if IsObject(this.panels)
             this.panels.ExpectAck(botId, id, (ack) => this.ConfigAcked(r, ack))
+        return true
     }
 
     ConfigAcked(r, ack) {

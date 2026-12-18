@@ -9,13 +9,25 @@
 ; SecretVault tenta o primeiro e cai no segundo se a gravacao falhar. Os backends sao injetaveis nos testes.
 ; Mensagens de erro nunca carregam o texto do segredo.
 
+; Ids que viram nome de credencial ou de arquivo: so o formato estrito dos ids de bot e de campo.
+class SecretIds {
+    static Check(botId, field) {
+        if (Type(botId) != "String" || !RegExMatch(botId, "^[A-Za-z0-9_-]{1,64}\z")
+            || Type(field) != "String" || !RegExMatch(field, "^[a-z][a-z0-9_]{0,39}\z"))
+            throw Error("identificador inválido")
+    }
+}
+
 class CredManBackend {
     static Name := "credman"
     static TypeGeneric := 1
     static PersistLocalMachine := 2
     static ErrNotFound := 1168
 
-    static Target(botId, field) => "OrchestratorV2/" botId "/" field
+    static Target(botId, field) {
+        SecretIds.Check(botId, field)
+        return "OrchestratorV2/" botId "/" field
+    }
 
     ; CREDENTIALW: Flags, Type, TargetName, Comment, LastWritten(8), BlobSize, (pad), Blob, Persist, ...
     ; Os deslocamentos dependem do tamanho do ponteiro (x64: 32/40/48; x86: 24/28/32).
@@ -81,8 +93,7 @@ class DpapiBackend {
     }
 
     Path(botId) {
-        if !Handoff.ValidId(botId)
-            throw Error("id de bot inválido")
+        SecretIds.Check(botId, "x")
         return this.dir "\" botId ".secrets"
     }
 
@@ -106,6 +117,7 @@ class DpapiBackend {
     }
 
     Write(botId, field, text) {
+        SecretIds.Check(botId, field)
         m := this.Load(botId)
         m[field] := DpapiBackend.Protect(text)
         this.Save(botId, m)
@@ -201,25 +213,38 @@ class SecretVault {
         }
     }
 
-    ; store: onde o JSON diz que esta (tenta primeiro); cai no outro se nao achar. "" se nao existe.
+    ; store: onde o JSON diz que esta (tenta primeiro); cai no outro se nao achar. "" se o segredo nao existe.
+    ; Lanca Error se nao achou e algum backend nao pode ser lido (ausente e ilegivel nao se confundem).
     Get(botId, field, store := "") {
         order := store = this.fallback.Name ? [this.fallback, this.primary] : [this.primary, this.fallback]
+        unreadable := false
         for b in order {
             try {
                 text := b.Read(botId, field)
                 if (text != "")
                     return text
+            } catch {
+                unreadable := true
             }
         }
+        if unreadable
+            throw Error("não foi possível ler o segredo")
         return ""
     }
 
-    ; Apaga dos dois backends. Lanca Error se o segredo ainda puder ser lido depois.
-    Delete(botId, field) {
+    ; Apaga dos dois backends. store: onde o JSON diz que esta; a remocao la precisa dar certo (a do outro e
+    ; so limpeza). Sem store, a ausencia precisa ser confirmada lendo de volta. Lanca Error se nao der.
+    Delete(botId, field, store := "") {
+        hinted := store = this.fallback.Name ? this.fallback : (store = this.primary.Name ? this.primary : "")
         for b in [this.primary, this.fallback] {
-            try b.Remove(botId, field)
+            try {
+                b.Remove(botId, field)
+            } catch {
+                if (b == hinted)
+                    throw Error("não foi possível apagar o segredo")
+            }
         }
-        if (this.Get(botId, field) != "")
+        if (!IsObject(hinted) && this.Get(botId, field) != "")
             throw Error("não foi possível apagar o segredo")
     }
 }

@@ -6,10 +6,16 @@
 ;
 ; PUT com o bot rodando manda cmd "config" com os valores completos e so grava depois do ACK. Bot rodando
 ; sem painel (so settings) nao tem como confirmar: o comando e enviado e a gravacao segue.
+; Recusa do bot: sempre a mesma mensagem fixa (422).
 
 class ConfigRoutes {
     static AckTimeoutMs := 10000
     static Pending := Map()   ; bot_id -> true enquanto espera o ACK de um PUT
+
+    static Release(botId) {
+        if ConfigRoutes.Pending.Has(botId)
+            ConfigRoutes.Pending.Delete(botId)
+    }
 
     static Find(ctx, botId) {
         bot := ctx.catalog.Lookup(botId)
@@ -74,54 +80,61 @@ class ConfigRoutes {
         }
         if !ctx.panels.Has(id)
             return ConfigRoutes.Commit(ctx, bot, plan)
-        return ConfigRoutes.Await(ctx, req, bot, plan, cmdId, ConfigRoutes.SecretTexts(bot["settings"], proposed))
+        return ConfigRoutes.Await(req, { ctx: ctx, bot: bot, plan: plan, cmdId: cmdId, respond: req.respond, done: false })
     }
 
-    static SecretTexts(schema, proposed) {
-        texts := []
-        for f in schema["fields"] {
-            if (f["type"] = "secret" && proposed[f["id"]] != "")
-                texts.Push(proposed[f["id"]])
-        }
-        return texts
-    }
-
-    static Await(ctx, req, bot, plan, cmdId, texts) {
-        id := bot["id"]
-        state := { done: false }
-        respond := req.respond
-        cb := (ack) => ConfigRoutes.Acked(ctx, state, respond, bot, plan, texts, ack)
-        if !ctx.panels.ExpectAck(id, cmdId, cb)
-            return ConfigRoutes.Commit(ctx, bot, plan)
+    ; pend: o PUT esperando o ACK ({ctx, bot, plan, cmdId, respond, done}).
+    static Await(req, pend) {
+        id := pend.bot["id"]
+        if !pend.ctx.panels.ExpectAck(id, pend.cmdId, (ack) => ConfigRoutes.Acked(pend, ack))
+            return ConfigRoutes.Commit(pend.ctx, pend.bot, pend.plan)
         ConfigRoutes.Pending[id] := true
-        SetTimer(() => ConfigRoutes.TimedOut(ctx, state, respond, id, cmdId), -ConfigRoutes.AckTimeoutMs)
+        SetTimer(() => ConfigRoutes.TimedOut(pend), -ConfigRoutes.AckTimeoutMs)
         return ""
     }
 
-    static Acked(ctx, state, respond, bot, plan, texts, ack) {
-        if state.done
+    ; Toda recusa do bot vira a mesma mensagem fixa: o texto livre do bot nunca passa adiante.
+    static Acked(pend, ack) {
+        if pend.done
             return
-        state.done := true
-        ConfigRoutes.Pending.Delete(bot["id"])
-        if (ack["ok"] || ack.Has("ended")) {
-            respond(ConfigRoutes.Commit(ctx, bot, plan))
-            return
+        pend.done := true
+        ConfigRoutes.Release(pend.bot["id"])
+        try {
+            if (ack["ok"] || ack.Has("ended"))
+                res := ConfigRoutes.CommitAccepted(pend, ack.Has("ended"))
+            else
+                res := Router.Err(422, "O bot recusou a configuração.")
+        } catch as e {
+            ConfigRoutes.Failed(pend.ctx, pend.bot, e)
+            res := Router.Err(500, "Não foi possível gravar a configuração.")
         }
-        err := ack["error"] != "" ? ack["error"] : "O bot recusou a configuração."
-        for t in texts {
-            if InStr(err, t)
-                err := "O bot recusou a configuração."
-        }
-        respond(Router.Err(422, err))
+        (pend.respond)(res)
     }
 
-    static TimedOut(ctx, state, respond, botId, cmdId) {
-        if state.done
+    ; O bot aceitou: grava. Se a gravacao falhar com o bot vivo, ele ja tem a config nova: reenvia a anterior.
+    static CommitAccepted(pend, ended) {
+        res := ConfigRoutes.Commit(pend.ctx, pend.bot, pend.plan)
+        if (res["status"] = 200 || ended)
+            return res
+        back := false
+        try {
+            ctx := pend.ctx
+            ctx.runner.Send(pend.bot["id"], "config", "", Map("values", ctx.botConfig.Effective(pend.bot["id"], pend.bot["settings"])))
+            back := true
+        }
+        return Router.Err(500, back
+            ? "O bot aceitou, mas a gravação falhou; a configuração anterior foi reenviada ao bot."
+            : "O bot aceitou, mas a gravação falhou e não foi possível reenviar a configuração anterior; reinicie o bot.")
+    }
+
+    static TimedOut(pend) {
+        if pend.done
             return
-        state.done := true
-        ConfigRoutes.Pending.Delete(botId)
-        ctx.panels.CancelAck(botId, cmdId)
-        respond(Router.Err(504, "O bot não respondeu a tempo; nada foi gravado."))
+        pend.done := true
+        id := pend.bot["id"]
+        ConfigRoutes.Release(id)
+        pend.ctx.panels.CancelAck(id, pend.cmdId)
+        (pend.respond)(Router.Err(504, "O bot não respondeu a tempo; nada foi gravado."))
     }
 
     static Commit(ctx, bot, plan) {
@@ -139,7 +152,7 @@ class ConfigRoutes {
     static MissingResponse(ctx, bot) {
         if !IsObject(bot) || !IsObject(bot["settings"])
             return ""
-        missing := ctx.botConfig.Missing(bot["id"], bot["settings"])
+        missing := ctx.botConfig.Missing(bot["id"], bot["settings"], true)
         if (missing.Length = 0)
             return ""
         labels := Map()

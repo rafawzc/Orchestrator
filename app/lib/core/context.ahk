@@ -38,6 +38,7 @@ class AppContext {
         this.panelSend := (botId, cmd, args) => this.SendToBot(botId, cmd, args)   ; nunca bloqueia; false se a fila encheu
         this.panelKill := (botId) => this.runner.ForceStop(botId)
         this.runner.ConfigFor := (botId) => this.configFor(botId)
+        this.runner.MissingFor := (botId) => this.missingLabels(botId)
         this.panels := PanelStore(this.pub)
         this.panels.Sender := (botId, cmd, args) => IsObject(this.panelSend) ? (this.panelSend)(botId, cmd, args) : false
         this.panels.Kill := (botId) => IsObject(this.panelKill) ? (this.panelKill)(botId) : false
@@ -56,6 +57,21 @@ class AppContext {
         if (!IsObject(bot) || !IsObject(bot["settings"]))
             return Map()
         return this.botConfig.Effective(botId, bot["settings"])
+    }
+
+    ; Rotulos dos campos obrigatorios sem valor (segredo ilegivel conta como faltando). Vale para qualquer
+    ; inicio de bot (rota, cadeia, agendamento).
+    missingLabels(botId) {
+        bot := this.catalog.Lookup(botId)
+        if (!IsObject(bot) || !IsObject(bot["settings"]))
+            return []
+        labels := Map()
+        for f in bot["settings"]["fields"]
+            labels[f["id"]] := f["label"]
+        out := []
+        for id in this.botConfig.Missing(botId, bot["settings"], true)
+            out.Push(labels[id])
+        return out
     }
 
     SendToBot(botId, cmd, args) {

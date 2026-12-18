@@ -93,6 +93,8 @@ class BotRoutes {
                 return Router.Err(503, "O orquestrador está encerrando.")
             case "timeout":
                 return Router.Err(504, "O bot não fechou a tempo.")
+            case "config_missing":
+                return Router.Err(422, "Preencha as configurações obrigatórias.")
             case "infra":
                 return Router.Err(422, e.Message)
         }

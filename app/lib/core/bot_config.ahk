@@ -58,8 +58,12 @@ class BotConfig {
         return BotConfig.Default(f)
     }
 
-    ; Todos os campos com valor efetivo. saved: valores salvos (comuns). secretFn(campo) devolve o que vale
-    ; para um segredo (o texto, ou {"has_value":bool} para a UI).
+    ; Valor "vazio" de um campo recebido: texto em branco (null do JSON chega como "").
+    static IsBlank(v) => !IsObject(v) && v == ""
+
+    ; Todos os campos com valor efetivo. saved: valores salvos (comuns). secretFn(campo, habilitado) devolve o
+    ; que vale para um segredo (o texto, ou {"has_value":bool} para a UI). Segredo desabilitado por enabled_if
+    ; continua guardado, mas o bot recebe "" enquanto estiver desabilitado.
     static Build(schema, saved, secretFn) {
         cur := Map()
         for f in schema["fields"] {
@@ -70,7 +74,7 @@ class BotConfig {
         for f in schema["fields"] {
             id := f["id"]
             if (f["type"] = "secret")
-                out[id] := secretFn(id)
+                out[id] := secretFn(id, BotConfig.Enabled(f, cur))
             else
                 out[id] := BotConfig.Enabled(f, cur) ? cur[id] : BotConfig.Default(f)
         }
@@ -89,7 +93,7 @@ class BotConfig {
             if (!BotConfig.IsRequired(f) || !BotConfig.Enabled(f, cur))
                 continue
             id := f["id"]
-            has := f["type"] = "secret" ? BotConfig.HasSecret(saved, id) : (f.Has("default") || BotConfig.Valid(f, saved))
+            has := f["type"] = "secret" ? BotConfig.HasSecret(saved, id) : BotConfig.Filled(f, saved)
             if !has
                 out.Push(id)
         }
@@ -98,11 +102,12 @@ class BotConfig {
 
     static HasSecret(saved, id) => saved.Has(id) && Type(saved[id]) = "Map" && saved[id].Has("has_value") && CommandCheck.Truthy(saved[id]["has_value"])
 
-    static Valid(f, saved) {
-        id := f["id"]
-        if !saved.Has(id) || (IsObject(saved[id]) && Type(saved[id]) != "ComValue")
-            return false
-        return saved[id] == "" ? (f["type"] = "text" || f["type"] = "textarea") : CommandCheck.Field(f, saved[id], "", &clean) = ""
+    ; Mesma regra do PUT: obrigatorio vazio (inclusive "" salvo em texto) nao conta como preenchido.
+    static Filled(f, saved) {
+        if (f["type"] = "checkbox")
+            return saved.Has(f["id"]) || f.Has("default")
+        v := BotConfig.Resolve(f, saved)
+        return Type(v) != "ComValue" && !BotConfig.IsBlank(v)
     }
 
     ; ---------------------------------------------------------------- validacao de um PUT
@@ -114,7 +119,7 @@ class BotConfig {
         cur := Map()
         for f in schema["fields"] {
             if (f["type"] != "secret")
-                cur[f["id"]] := body.Has(f["id"]) && body[f["id"]] != "" ? body[f["id"]] : BotConfig.Default(f)
+                cur[f["id"]] := body.Has(f["id"]) && !BotConfig.IsBlank(body[f["id"]]) ? body[f["id"]] : BotConfig.Default(f)
         }
         for f in schema["fields"] {
             enabled := BotConfig.Enabled(f, cur)
@@ -146,15 +151,16 @@ class BotConfig {
         v := body.Has(id) ? body[id] : ""
         if (IsObject(v) && Type(v) != "ComValue")
             return BotConfig.Detail(plan, id, "Valor inválido.")
-        if (v == "" && (kind = "text" || kind = "textarea") && body.Has(id)) {
+        blank := BotConfig.IsBlank(v)
+        if (blank && (kind = "text" || kind = "textarea") && body.Has(id)) {
             if BotConfig.IsRequired(f)
                 return BotConfig.Detail(plan, id, "Campo obrigatório.")
             plan["values"][id] := ""
             return
         }
-        if (v == "" && f.Has("default"))
+        if (blank && f.Has("default"))
             return
-        if (v == "" && kind = "checkbox")
+        if (blank && kind = "checkbox")
             return BotConfig.IsRequired(f) ? BotConfig.Detail(plan, id, "Campo obrigatório.") : ""
         msg := CommandCheck.Field(f, v, "", &clean)
         if (msg != "")
@@ -195,7 +201,7 @@ class BotConfig {
             BotConfig.Detail(plan, id, "Precisa ser texto.")
             return ""
         }
-        if (v == "")
+        if BotConfig.IsBlank(v)
             return "keep"
         if (StrLen(v) > f["max_length"]) {
             BotConfig.Detail(plan, id, "Texto maior que o limite de " f["max_length"] " caracteres.")
@@ -236,25 +242,51 @@ class BotConfigStore {
         return empty
     }
 
-    Missing(botId, schema) => BotConfig.Missing(schema, this.Load(botId)["values"])
-
     ; Valores para o stdin do bot: padroes + salvos + texto dos segredos.
     Effective(botId, schema) {
         saved := this.Load(botId)["values"]
-        return BotConfig.Build(schema, saved, (id) => this.SecretText(botId, id, saved))
+        return BotConfig.Build(schema, saved, (id, on) => on ? this.SecretText(botId, id, saved) : "")
     }
 
+    ; Texto do segredo salvo; "" se nao ha. Lanca Error se existe (has_value) mas o cofre nao pode ser lido.
     SecretText(botId, id, saved) {
         if !BotConfig.HasSecret(saved, id)
             return ""
         return this.vault.Get(botId, id, saved[id].Get("store", ""))
     }
 
+    ; Obrigatorios sem valor. verify: segredo habilitado com has_value precisa estar legivel no cofre (usado
+    ; antes de iniciar o bot; a listagem usa a versao barata).
+    Missing(botId, schema, verify := false) {
+        saved := this.Load(botId)["values"]
+        out := BotConfig.Missing(schema, saved)
+        if !verify
+            return out
+        cur := Map()
+        for f in schema["fields"] {
+            if (f["type"] != "secret")
+                cur[f["id"]] := BotConfig.Resolve(f, saved)
+        }
+        for f in schema["fields"] {
+            id := f["id"]
+            if (f["type"] != "secret" || !BotConfig.HasSecret(saved, id) || !BotConfig.Enabled(f, cur))
+                continue
+            try {
+                readable := this.SecretText(botId, id, saved) != ""
+            } catch {
+                readable := false
+            }
+            if !readable
+                out.Push(id)
+        }
+        return out
+    }
+
     ; Valores para a UI: segredos so como {"has_value":bool}.
     Public(botId, schema) {
         doc := this.Load(botId)
         saved := doc["values"]
-        vals := BotConfig.Build(schema, saved, (id) => Map("has_value", Jsn.Bool(BotConfig.HasSecret(saved, id))))
+        vals := BotConfig.Build(schema, saved, (id, on) => Map("has_value", Jsn.Bool(BotConfig.HasSecret(saved, id))))
         return Map("values", vals, "updated_at", doc["updated_at"] != "" ? doc["updated_at"] : Jsn.Null,
             "missing", BotConfig.Missing(schema, saved))
     }
@@ -262,7 +294,7 @@ class BotConfigStore {
     ; Valores efetivos como ficariam depois de aplicar plan (para mandar ao bot antes de gravar).
     Proposed(botId, schema, plan) {
         saved := this.Load(botId)["values"]
-        fn := (id) => plan["secrets"].Has(id) ? plan["secrets"][id]["text"] : this.SecretText(botId, id, saved)
+        fn := (id, on) => !on ? "" : (plan["secrets"].Has(id) ? plan["secrets"][id]["text"] : this.SecretText(botId, id, saved))
         return BotConfig.Build(schema, plan["values"], fn)
     }
 
@@ -292,10 +324,17 @@ class BotConfigStore {
             return
         }
         op := plan["secrets"][id]
-        old := this.SecretText(botId, id, prev)
-        undo.Push(Map("id", id, "old", old))
+        ; Se o valor antigo nao pode ser lido, nao ha o que restaurar (e nunca se apaga no rollback).
+        known := true
+        old := ""
+        try {
+            old := this.SecretText(botId, id, prev)
+        } catch {
+            known := false
+        }
+        undo.Push(Map("id", id, "old", old, "known", known))
         if (op["op"] = "clear") {
-            this.vault.Delete(botId, id)
+            this.vault.Delete(botId, id, BotConfig.HasSecret(prev, id) ? prev[id].Get("store", "") : "")
             return
         }
         where := this.vault.Set(botId, id, op["text"])
@@ -305,6 +344,8 @@ class BotConfigStore {
     Rollback(botId, undo) {
         loop undo.Length {
             u := undo[undo.Length - A_Index + 1]
+            if !u["known"]
+                continue
             try {
                 if (u["old"] != "")
                     this.vault.Set(botId, u["id"], u["old"])

@@ -3,7 +3,9 @@
 #Include "%A_LineFile%\..\test_commands.ahk"
 #Include "%A_LineFile%\..\..\lib\core\bot_config.ahk"
 ; Passo 4 do painel: configuracao dos bots (GET/PUT /api/bots/{id}/config) e segredos (cofre).
-; Todos os dados aqui sao inventados. O cofre dos testes e falso, exceto no teste de ida e volta real.
+; Todos os dados aqui sao inventados. O cofre dos testes e falso. Excecao: ConfigCredManRoundTrip grava de
+; verdade no Credential Manager do usuario (alvo de teste, apagado no fim, mesmo se falhar) e ConfigDpapiRoundTrip
+; usa o DPAPI real numa pasta temporaria.
 
 Test("config: validacao do PUT contra o esquema (tipos, limites, enabled_if, desconhecidos)", ConfigValidation)
 Test("config: segredo novo, mantido e apagado; GET nunca devolve o texto", ConfigSecretsViaRoutes)
@@ -14,6 +16,11 @@ Test("config: iniciar sem obrigatorios responde 422 com details e config_missing
 Test("config: linha config do spawn leva os segredos e nada vaza para logs ou arquivos", ConfigSpawnAndPrivacy)
 Test("config: caractere de controle em segredo e texto e recusado e o texto sai correto no stdin", ConfigControlChars)
 Test("config: DPAPI cifra em disco e volta igual", ConfigDpapiRoundTrip)
+Test("config: cadeia nao roda bot com obrigatorio faltando (infra_error)", ConfigChainMissing)
+Test("config: segredo ilegivel ou ausente no cofre bloqueia o inicio; rollback e remocao nao confundem ausente com erro", ConfigUnreadableSecret)
+Test("config: segredo desabilitado por enabled_if nao e enviado ao bot", ConfigDisabledSecret)
+Test("config: obrigatorio de texto salvo vazio conta como faltando; ids invalidos no cofre", ConfigEmptyRequiredAndIds)
+Test("config: segundo PUT durante a espera do ACK responde 409", ConfigConcurrentPut)
 Test("config: Credential Manager real (escrever, ler, apagar)", ConfigCredManRoundTrip)
 
 CfgSecret := "S3nh@-Teste-9z"
@@ -36,13 +43,18 @@ class FakeBackend {
         this.Name := name
         this.data := Map()
         this.fail := false
+        this.failRead := false
     }
     Write(botId, field, text) {
         if this.fail
             throw Error("bloqueado")
         this.data[botId "/" field] := text
     }
-    Read(botId, field) => this.data.Get(botId "/" field, "")
+    Read(botId, field) {
+        if this.failRead
+            throw Error("ilegivel")
+        return this.data.Get(botId "/" field, "")
+    }
     Remove(botId, field) {
         if this.fail
             throw Error("bloqueado")
@@ -74,6 +86,15 @@ class CfgEnv extends CmdEnv {
                 v[k] := x
         }
         return v
+    }
+
+    ; O bot grava received.txt enquanto o teste le: repete se houver conflito de acesso.
+    Received(id) {
+        loop 50 {
+            try return super.Received(id)
+            Sleep(20)
+        }
+        return super.Received(id)
     }
 
     SavedFile(id) => FileExist(this.root "\data\bot_config\" id ".json") ? FileRead(this.root "\data\bot_config\" id ".json", "UTF-8") : ""
@@ -124,7 +145,7 @@ ConfigValidation() {
     clear := BotConfig.Plan(schema, saved2, Map("nome", "Ana", "senha", Map("clear", JSON.true)))
     AssertTrue(clear["details"].Length > 0, "apagar segredo obrigatorio")
     ; efetivos: padroes, data de hoje, enabled_if
-    eff := BotConfig.Build(schema, Map("auto", 0, "pausa", 9), (id) => "")
+    eff := BotConfig.Build(schema, Map("auto", 0, "pausa", 9), (id, on) => "")
     AssertEq(eff["modo"], "rascunho")
     AssertEq(eff["inicio"], FormatTime(A_Now, "yyyy-MM-dd"))
     AssertEq(eff["pausa"], 3, "desabilitado envia o padrao")
@@ -230,7 +251,7 @@ ConfigPutRunning() {
     ; o bot recusa (o eco recusa quando a linha tem "recusar")
     res := env.Put("eco", env.Full(Map("cc", "recusar")))
     AssertEq(res["status"], 422)
-    AssertEq(res["body"]["error"], "nao")
+    AssertEq(res["body"]["error"], "O bot recusou a configuração.", "mensagem fixa, nunca o texto do bot")
     AssertContains(env.SavedFile("eco"), "novo@teste.com", "nada gravado na recusa")
     AssertNotContains(env.SavedFile("eco"), "recusar")
     ; sem ACK: 504
@@ -240,9 +261,12 @@ ConfigPutRunning() {
     AssertTrue(env.StartBot("eco"))
     EnvSet("TEST_NOACK", "")
     old := ConfigRoutes.AckTimeoutMs
-    ConfigRoutes.AckTimeoutMs := 600
-    res := env.Put("eco", env.Full(Map("cc", "timeout@teste.com")))
-    ConfigRoutes.AckTimeoutMs := old
+    try {
+        ConfigRoutes.AckTimeoutMs := 600
+        res := env.Put("eco", env.Full(Map("cc", "timeout@teste.com")))
+    } finally {
+        ConfigRoutes.AckTimeoutMs := old
+    }
     AssertEq(res["status"], 504)
     AssertNotContains(env.SavedFile("eco"), "timeout@teste.com")
     AssertFalse(ConfigRoutes.Pending.Has("eco"), "pendencia liberada")
@@ -262,16 +286,20 @@ ConfigPutNoPanelAndRedaction() {
     AssertTrue(WaitFor(() => InStr(env.Received("so"), "sem@painel.com"), 5000), "config enviado mesmo assim")
     env.ctx.runner.Stop("so")
     WaitFor(() => !env.ctx.runner.runs.Has("so"), 15000)
-    ; recusa do bot que cita o segredo: a resposta nao repete
+    ; recusa do bot que cita o segredo: a resposta e fixa e nao repete nada
     box := { res: "" }
-    state := { done: false }
-    ConfigRoutes.Pending["so"] := true
     bot := env.ctx.catalog.Lookup("so")
-    ConfigRoutes.Acked(env.ctx, state, (r) => box.res := r, bot, Map(), [CfgSecret],
-        Map("ok", false, "data", "", "error", "senha " CfgSecret " invalida"))
+    ConfigRoutes.Pending["so"] := true
+    pend := { ctx: env.ctx, bot: bot, plan: Map(), cmdId: 1, respond: (r) => box.res := r, done: false }
+    ConfigRoutes.Acked(pend, Map("ok", false, "data", "", "error", "senha " CfgSecret " invalida"))
     AssertEq(box.res["status"], 422)
-    AssertNotContains(box.res["body"]["error"], CfgSecret)
+    AssertEq(box.res["body"]["error"], "O bot recusou a configuração.")
     AssertFalse(ConfigRoutes.Pending.Has("so"))
+    ; excecao inesperada ao gravar: o PUT ainda recebe resposta (500)
+    box.res := ""
+    pend := { ctx: env.ctx, bot: bot, plan: "", cmdId: 1, respond: (r) => box.res := r, done: false }
+    ConfigRoutes.Acked(pend, Map("ok", true, "data", "", "error", ""))
+    AssertEq(box.res["status"], 500)
     env.Close()
 }
 
@@ -405,4 +433,136 @@ ConfigCredManRoundTrip() {
     } finally {
         try b.Remove(bot, "senha")
     }
+}
+
+ConfigChainMissing() {
+    env := CfgEnv()
+    spec := '{"id":"so","name":"So","settings":' CfgSettings() '}'
+    env.AddBot("so", FileRead(A_LineFile "\..\fixtures\echo_bot.ahk", "UTF-8"), spec)
+    ch := env.ctx.chains.Save(Map("name", "Solo", "steps", ["so"], "stop_on_error", 1))
+    env.ctx.chains.Run(ch["id"])
+    AssertTrue(WaitFor(() => (r := env.ctx.store.ChainRuns("", 5)) && r.Length && r[1]["status"] != "running", 15000))
+    cr := env.ctx.store.ChainRuns()[1]
+    AssertEq(cr["steps"][1]["status"], "infra_error")
+    AssertContains(cr["error"], "Nome")
+    AssertContains(cr["error"], "Senha")
+    AssertFalse(env.ctx.runner.runs.Has("so"), "nao iniciou")
+    ; com tudo preenchido a cadeia roda
+    AssertEq(env.Put("so", env.Full())["status"], 200)
+    env.ctx.chains.Run(ch["id"])
+    AssertTrue(WaitFor(() => env.ctx.runner.runs.Has("so"), 15000), "iniciou")
+    env.ctx.runner.Stop("so")
+    WaitFor(() => !env.ctx.runner.runs.Has("so"), 15000)
+    env.Close()
+}
+
+ConfigUnreadableSecret() {
+    env := CfgEnv()
+    env.AddCfgBot("eco")
+    AssertEq(env.Put("eco", env.Full())["status"], 200)
+    schema := env.ctx.catalog.Lookup("eco")["settings"]
+    ; has_value mas ausente no cofre: conta como faltando e o inicio e recusado
+    env.cred.data.Delete("eco/senha")
+    AssertEq(env.ctx.botConfig.Missing("eco", schema, true)[1], "senha")
+    AssertEq(env.ctx.botConfig.Missing("eco", schema).Length, 0, "listagem e barata: nao le o cofre")
+    res := env.Call("POST", "/api/bots/eco/start")
+    AssertEq(res["status"], 422)
+    AssertFalse(env.ctx.runner.runs.Has("eco"))
+    ; ilegivel (erro de leitura): idem, e a montagem da config lanca
+    env.cred.data["eco/senha"] := CfgSecret
+    env.cred.failRead := true
+    env.dpapi.failRead := true
+    AssertEq(env.Call("POST", "/api/bots/eco/start")["status"], 422)
+    try {
+        env.ctx.configFor("eco")
+        AssertTrue(false, "devia lancar")
+    }
+    try {
+        env.ctx.runner.Start("eco")
+        AssertTrue(false, "devia recusar")
+    } catch as e {
+        AssertEq(e.kind, "config_missing")
+    }
+    ; rollback: valor antigo ilegivel nao e restaurado nem apagado
+    cfgStore := env.ctx.botConfig
+    cfgStore.Rollback("eco", [Map("id", "senha", "old", "", "known", false)])
+    AssertEq(env.cred.data["eco/senha"], CfgSecret, "nao apagou o que nao conseguiu ler")
+    cfgStore.Rollback("eco", [Map("id", "senha", "old", "", "known", true)])
+    AssertFalse(env.cred.data.Has("eco/senha"), "antigo conhecido como ausente: apaga o novo")
+    ; remocao que falha nao e dada como feita
+    env.cred.failRead := false
+    env.dpapi.failRead := false
+    env.cred.data["eco/senha"] := CfgSecret
+    env.cred.fail := true
+    env.dpapi.fail := true
+    try {
+        cfgStore.vault.Delete("eco", "senha")
+        AssertTrue(false, "devia lancar")
+    }
+    try {
+        cfgStore.vault.Delete("eco", "senha", "credman")
+        AssertTrue(false, "devia lancar com a remocao do store registrado falhando")
+    }
+    AssertEq(env.cred.data["eco/senha"], CfgSecret)
+    env.Close()
+}
+
+ConfigDisabledSecret() {
+    spec := '{"fields":[{"id":"usar","type":"checkbox","label":"Usar"},'
+        . '{"id":"chave","type":"secret","label":"Chave","enabled_if":{"field":"usar","equals":true}}]}'
+    schema := PanelSchema.Check(JSON.parse('{"id":"x","name":"X","settings":' spec '}', true))["settings"]
+    fn := (id, on) => on ? "segredo" : ""
+    AssertEq(BotConfig.Build(schema, Map("usar", 0), fn)["chave"], "", "desabilitado: nada para o bot")
+    AssertEq(BotConfig.Build(schema, Map("usar", 1), fn)["chave"], "segredo")
+    env := CfgEnv()
+    env.AddBot("sec", "Sleep(10)", '{"id":"sec","name":"Sec","settings":' spec '}')
+    AssertEq(env.Put("sec", Map("usar", 1, "chave", CfgSecret))["status"], 200)
+    AssertEq(env.ctx.configFor("sec")["chave"], CfgSecret)
+    AssertEq(env.Put("sec", Map("usar", 0))["status"], 200)
+    AssertEq(env.ctx.configFor("sec")["chave"], "", "guardado, mas nao enviado")
+    AssertEq(env.cred.data["sec/chave"], CfgSecret, "continua no cofre")
+    pub := env.Get("sec")["body"]["values"]["chave"]
+    AssertTrue(pub["has_value"] == JSON.true)
+    ; segredo desabilitado enviado no PUT e ignorado
+    AssertEq(env.Put("sec", Map("usar", 0, "chave", "outro-1"))["status"], 200)
+    AssertEq(env.cred.data["sec/chave"], CfgSecret)
+    env.Close()
+}
+
+ConfigEmptyRequiredAndIds() {
+    schema := CfgNormalized()
+    saved := Map("nome", "", "senha", Map("has_value", JSON.true, "store", "credman"))
+    AssertEq(BotConfig.Missing(schema, saved)[1], "nome", "texto obrigatorio salvo vazio = faltando")
+    AssertEq(BotConfig.Missing(schema, Map("nome", "Ana", "senha", saved["senha"])).Length, 0)
+    for pair in [["../x", "senha"], ["", "senha"], ["a b", "senha"], ["bot", "Senha"], ["bot", "1x"], ["bot", ""], [RepChar("a", 65), "senha"]] {
+        try {
+            CredManBackend.Target(pair[1], pair[2])
+            AssertTrue(false, "aceitou id invalido #" A_Index)
+        }
+    }
+    AssertEq(CredManBackend.Target("bot_pix-V2", "cob_senha"), "OrchestratorV2/bot_pix-V2/cob_senha")
+}
+
+ConfigConcurrentPut() {
+    env := CfgEnv()
+    env.AddCfgBot("eco")
+    AssertEq(env.Put("eco", env.Full())["status"], 200)
+    EnvSet("TEST_NOACK", "1")
+    AssertTrue(env.StartBot("eco"))
+    EnvSet("TEST_NOACK", "")
+    old := ConfigRoutes.AckTimeoutMs
+    box := { res: "" }
+    try {
+        ConfigRoutes.AckTimeoutMs := 1500
+        env.router.Handle(Map("method", "PUT", "path", "/api/bots/eco/config", "body", Map("values", env.Full(Map("cc", "um@teste.com")))), (r) => box.res := r)
+        AssertTrue(ConfigRoutes.Pending.Has("eco"), "primeiro PUT esperando o ACK")
+        AssertEq(env.Put("eco", env.Full(Map("cc", "dois@teste.com")))["status"], 409)
+        AssertTrue(WaitFor(() => IsObject(box.res), 5000))
+    } finally {
+        ConfigRoutes.AckTimeoutMs := old
+    }
+    AssertEq(box.res["status"], 504)
+    AssertFalse(ConfigRoutes.Pending.Has("eco"))
+    AssertNotContains(env.SavedFile("eco"), "teste.com")
+    env.Close()
 }
