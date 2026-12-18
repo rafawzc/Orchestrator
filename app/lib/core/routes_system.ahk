@@ -1,9 +1,10 @@
 #Requires AutoHotkey v2.0
 #Include "%A_LineFile%\..\overview.ahk"
-; Rotas /api/overview, /api/system, /api/system/settings, /api/shutdown e /api/window/hide.
+; Rotas /api/overview, /api/system, /api/system/settings, /api/shutdown, /api/window/hide e /api/clipboard.
 
 class SystemRoutes {
     static MaxHourlyCost := 1000000
+    static MaxClipboardBytes := 1048576
 
     static Overview(ctx, req) {
         days := 7
@@ -73,6 +74,25 @@ class SystemRoutes {
     static Hide(ctx, req) {
         if ctx.hideFn
             SetTimer(ctx.hideFn, -50)
+        return Router.Ok()
+    }
+
+    ; POST /api/clipboard {text}: copia para a area de transferencia do Windows (docs\BOT-PANEL.md, 5.5).
+    ; O texto e dado real do painel: nunca vai para log nem para mensagem de erro.
+    static Clipboard(ctx, req) {
+        body := req.body
+        if (Type(body) != "Map" || body.Count != 1 || !body.Has("text") || Type(body["text"]) != "String")
+            return Router.Err(400, "JSON inválido ou com campos desconhecidos.")
+        text := body["text"]
+        if (StrPut(text, "UTF-8") - 1 > SystemRoutes.MaxClipboardBytes)
+            return Router.Err(413, "Texto grande demais para a área de transferência.")
+        try {
+            A_Clipboard := text
+            if (text != "" && (!ClipWait(1) || A_Clipboard != text))
+                throw Error("área de transferência não aceitou")
+        } catch {
+            return Router.Err(500, "Não foi possível copiar para a área de transferência.")
+        }
         return Router.Ok()
     }
 

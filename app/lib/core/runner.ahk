@@ -6,6 +6,7 @@
 #Include "%A_LineFile%\..\handoff.ahk"
 #Include "%A_LineFile%\..\store.ahk"
 #Include "%A_LineFile%\..\runner_output.ahk"
+#Include "%A_LineFile%\..\runner_send.ahk"
 ; Inicia, acompanha e encerra os processos dos bots (porte de internal/runner).
 ;
 ; Tudo roda na thread do AHK: um SetTimer de ~100 ms (Pump) le o pipe de cada bot sem
@@ -41,6 +42,14 @@ class BotRun {
         this.saved := false
         this.errCount := 0
         this.onFinish := []
+        this.panelWarned := Map()
+        this.panelWindow := 0
+        this.panelLines := 0
+        this.hasStdin := false
+        this.outq := []
+        this.outBytes := 0
+        this.nextCmdId := 1
+        this.graceAt := 0
         this.batch := []
         this.lastFlush := A_TickCount
         this.progressDirty := false
@@ -54,9 +63,11 @@ class Runner {
     static FlushEveryMs := 300
     static FlushMaxLines := 50
     static StopGraceMs := 3000
+    static ShutdownGraceMs := 5000
     static MaxLineBytes := 65536
     static MaxBytesPerTick := 1048576
     static PumpMs := 100
+    static MaxPanelLinesPerSec := 3000
 
     ; lookup(id) devolve o bot (Map) ou "". pub tem Publish(kind, data).
     __New(cfg, store, pub, lookup) {
@@ -74,7 +85,11 @@ class Runner {
         this.lastWatch := 0
         this.ahkFn := () => RunnerCmd.FindAhk(this.cfg)
         this.Logf := 0
+        this.panels := ""   ; PanelStore (opcional): recebe ORCH_UI/RESULT/PROMPT/ACK de bots com ui
         this.out := RunnerOutput(this)
+        this.sender := RunnerSend(this)
+        this.ConfigFor := (botId) => Map()   ; valores efetivos (com segredos) do bot; pode lancar
+        this.MissingFor := (botId) => []     ; rotulos de obrigatorios sem valor
     }
 
     ; Ids em execucao -> execucao (com itens ao vivo).
@@ -106,6 +121,13 @@ class Runner {
             throw RunnerError("shutting", "o orquestrador está encerrando")
         if this.runs.Has(botId)
             throw RunnerError("already", "o bot já está em execução")
+        missing := this.MissingFor.Call(botId)
+        if (missing.Length > 0) {
+            names := ""
+            for label in missing
+                names .= (names != "" ? ", " : "") label
+            throw RunnerError("config_missing", "faltam configurações obrigatórias: " names)
+        }
         r := BotRun(bot)
         trigger := opt.HasOwnProp("trigger") && opt.trigger != "" ? opt.trigger : "manual"
         start := Map("bot_id", bot["id"], "bot_name", bot["name"], "trigger", trigger)
@@ -128,6 +150,14 @@ class Runner {
             failure.execId := r.exec["id"]
             throw failure
         }
+        if (IsObject(this.panels) && bot.Has("ui") && Type(bot["ui"]) = "Map")
+            this.panels.Begin(botId, r.exec["id"], bot["ui"])
+        if (r.hasStdin && !this.SendConfig(r)) {
+            this.ForceStop(botId)  ; sem a configuracao o bot nao pode rodar
+            failure := RunnerError("infra", "não foi possível enviar a configuração ao bot")
+            failure.execId := r.exec["id"]
+            throw failure
+        }
         return r.exec.Clone()
     }
 
@@ -147,7 +177,8 @@ class Runner {
             "ORCHESTRATOR_INPUT_DIR", dirs["inbox"], "ORCHESTRATOR_OUTPUT_DIR", out,
             "ORCHESTRATOR_DONE_DIR", dirs["done"], "ORCHESTRATOR_ERROR_DIR", dirs["error"], "PYTHONUNBUFFERED", "1")
         try {
-            child := Proc.Spawn(argv, bot["path"], env)
+            r.hasStdin := bot.Get("protocol", 1) = 2
+            child := Proc.Spawn(argv, bot["path"], env, r.hasStdin)
         } catch as err {
             this.Debug("abrindo o processo do bot " bot["id"] ": " err.Message)
             throw RunnerError("infra", "não foi possível abrir o processo (" RegExReplace(err.Message, "[\r\n].*") ")")
@@ -182,22 +213,86 @@ class Runner {
         this.pub.Publish("execution", x)
     }
 
-    ; Pede para o bot fechar (janelas primeiro, a forca depois de 3 s).
-    Stop(botId) {
+    ; Pede para o bot fechar. Protocolo 2: manda "shutdown" e espera 5 s; depois (ou sem canal) fecha as
+    ; janelas e, 3 s depois, forca. Um segundo Stop pula a espera.
+    Stop(botId, reason := "operador") {
         if !this.runs.Has(botId)
             throw RunnerError("not_running", "o bot não está em execução")
         r := this.runs[botId]
         r.stopReq := true
         this.LogRun(r.exec, "WARN", "Parada pedida pelo operador")
+        if (r.hasStdin && !r.graceAt && !r.forceAt && this.TryShutdown(r, reason)) {
+            r.graceAt := A_TickCount + Runner.ShutdownGraceMs
+            this.EnsureTimer()
+            return
+        }
         this.Terminate(r)
+    }
+
+    TryShutdown(r, reason) {
+        try {
+            this.sender.Send(r, "shutdown", "", Map("reason", reason))
+            return true
+        }
+        return false
     }
 
     Terminate(r) {
         if (r.finished || r.forceAt)
             return
+        r.graceAt := 0
         r.proc.CloseWindows()
         r.forceAt := A_TickCount + Runner.StopGraceMs
         this.EnsureTimer()
+    }
+
+    ; Encerramento imediato da arvore do bot (gancho panels.Kill). Devolve false se nao esta rodando.
+    ForceStop(botId) {
+        if !this.runs.Has(botId)
+            return false
+        r := this.runs[botId]
+        r.stopReq := true
+        r.graceAt := 0
+        this.LogRun(r.exec, "WARN", "Encerramento forçado")
+        return !!r.proc.Kill()
+    }
+
+    ; Cancela um comando ainda nao escrito no pipe (execId confere que e a mesma execucao). Devolve true se saiu da fila.
+    CancelQueued(botId, id, execId) {
+        if (!this.runs.Has(botId) || this.runs[botId].exec["id"] != execId)
+            return false
+        return this.sender.Cancel(this.runs[botId], id)
+    }
+
+    ; Execucao em andamento do bot ("" se nao ha).
+    ExecId(botId) => this.runs.Has(botId) ? this.runs[botId].exec["id"] : ""
+
+    ; Envia um comando ao stdin do bot. Devolve o id; lanca RunnerError (ver RunnerSend).
+    Send(botId, cmd, name, args) {
+        if !this.runs.Has(botId)
+            throw RunnerError("not_running", "o bot não está em execução")
+        return this.sender.Send(this.runs[botId], cmd, name, args)
+    }
+
+    ; Primeira linha do stdin: config com os valores do bot. Devolve false se nao deu para montar ou enviar
+    ; (o chamador nao deixa o bot rodar sem configuracao). O log nao carrega a causa (pode citar valores).
+    SendConfig(r) {
+        botId := r.bot["id"]
+        try {
+            values := this.ConfigFor.Call(botId)
+            id := this.sender.Send(r, "config", "", Map("values", values))
+        } catch {
+            this.LogRun(r.exec, "ERROR", "Não foi possível enviar a configuração ao bot")
+            return false
+        }
+        if IsObject(this.panels)
+            this.panels.ExpectAck(botId, id, (ack) => this.ConfigAcked(r, ack))
+        return true
+    }
+
+    ConfigAcked(r, ack) {
+        if (!ack["ok"] && !ack.Has("ended"))
+            this.LogRun(r.exec, "WARN", "O bot recusou a configuração")
     }
 
     ; Para (se estiver rodando) e inicia de novo; cb(exec, erro) e chamado ao terminar
@@ -212,7 +307,7 @@ class Runner {
         }
         this.runs[botId].onFinish.Push(startAgain)
         try this.Stop(botId)
-        SetTimer(() => answer("", RunnerError("timeout", "o bot não fechou a tempo")), -(Runner.StopGraceMs + 5000))
+        SetTimer(() => answer("", RunnerError("timeout", "o bot não fechou a tempo")), -(Runner.ShutdownGraceMs + Runner.StopGraceMs + 5000))
     }
 
     AnswerOnce(state, cb, exec, err) {
@@ -234,7 +329,7 @@ class Runner {
     StopAll() {
         this.stopping := true
         for id in Store.Keys(this.runs) {
-            try this.Stop(id)
+            try this.Stop(id, "encerrando")
         }
     }
 
@@ -288,7 +383,11 @@ class Runner {
 
     PumpRun(r, tick) {
         alive := r.proc.Alive()
+        if (r.hasStdin && alive)
+            this.sender.Drain(r)
         this.out.ReadOutput(r, alive)
+        if (alive && r.graceAt && tick >= r.graceAt)
+            this.Terminate(r)
         if (r.doneAt && tick >= r.doneAt) {
             r.doneAt := 0
             this.Terminate(r)
@@ -355,7 +454,10 @@ class Runner {
                 try this.st.FinishExecution(e)
             }
         } finally {
+            if IsObject(this.panels)
+                try this.panels.End(r.bot["id"], r.exec["id"], e.Get("status", ""))
             this.runs.Delete(r.bot["id"])
+            this.sender.Wipe(r)
             try r.proc.Close()
             for cb in r.onFinish {
                 try cb(e)

@@ -5,10 +5,13 @@ import { api } from './api.js';
 import { state, on, loadBots, loadAlerts, loadSystem, pushAlert, unreadAlerts, getPref, setPref } from './state.js';
 import { refreshRelTimes, toast, errorState, attempt } from './ui.js';
 import { notifyAlert } from './notify.js';
+import * as panels from './panels.js';
 
 const ROUTES = [
   { path: 'painel', label: 'Painel', icon: 'painel', load: () => import('./pages/dashboard.js') },
-  { path: 'bots', label: 'Bots', icon: 'bots', load: () => import('./pages/bots.js') },
+  // A página Bots tem abas: a fixa (lista) e uma por bot aberto. #/bot?id=... é a aba de um bot.
+  { path: 'bots', label: 'Bots', icon: 'bots', load: () => import('./pages/bots-tabs.js') },
+  { path: 'bot', label: 'Bot', highlight: 'bots', hidden: true, load: () => import('./pages/bots-tabs.js') },
   { path: 'logs', label: 'Logs', icon: 'logs', load: () => import('./pages/logs.js') },
   { path: 'historico', label: 'Histórico', icon: 'historico', load: () => import('./pages/history.js') },
   { path: 'cadeias', label: 'Cadeias', icon: 'cadeias', load: () => import('./pages/chains.js') },
@@ -62,7 +65,7 @@ function effectiveTheme() {
 
 function buildSidebar() {
   const nav = h('nav', { class: 'nav', 'aria-label': 'Principal' });
-  for (const route of ROUTES) {
+  for (const route of ROUTES.filter((r) => !r.hidden)) {
     const link = h('a', { class: 'nav-link', href: `#/${route.path}` }, icon(route.icon), h('span', { text: route.label }));
     if (route.path === 'alertas') {
       alertBadge = h('span', { class: 'badge', hidden: true });
@@ -118,7 +121,7 @@ async function navigate() {
   const token = ++navToken;
   if (current && current.page && current.page.destroy) current.page.destroy();
   current = null;
-  navLinks.forEach((link, path) => (path === route.path ? link.setAttribute('aria-current', 'page') : link.removeAttribute('aria-current')));
+  navLinks.forEach((link, path) => (path === (route.highlight || route.path) ? link.setAttribute('aria-current', 'page') : link.removeAttribute('aria-current')));
   document.title = `${route.label} · Orchestrator`;
   clear(view);
   try {
@@ -226,6 +229,7 @@ async function start() {
   loadBots().catch(() => {});
   loadAlerts().catch(() => {});
   loadSystem().catch(() => {});
+  panels.init();
   connect();
   await navigate();
 }

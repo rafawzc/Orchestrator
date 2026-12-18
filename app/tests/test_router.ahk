@@ -11,6 +11,7 @@ Test("router: cadeias (400/404/409/200)", RouterChains)
 Test("router: handoff (upload base64, move, limites)", RouterHandoff)
 Test("router: system, settings e shutdown 202 antes de sair", RouterSystem)
 Test("router: tema da janela (valida, salva e pinta a barra)", RouterWindowTheme)
+Test("router: POST /api/clipboard grava na area de transferencia (400/413/200) sem registrar o texto", RouterClipboard)
 
 ; Raiz temporaria com contexto completo e bots falsos.
 class RouterEnv {
@@ -268,4 +269,27 @@ RouterWindowTheme() {
     FileMove(env.ctx.cfg.DataDir "\ui_prefs.json.bad", env.ctx.cfg.DataDir "\ui_prefs.json", 1)
     AssertEq(UiPrefs.LoadTheme(env.ctx.cfg.DataDir), "system", "arquivo corrompido volta ao padrao")
     env.Close()
+}
+
+RouterClipboard() {
+    env := RouterEnv()
+    saved := ClipboardAll()
+    try {
+        tsv := "Codigo`tNome`r`nEX-0001`tAna Exemplo`r`n"
+        r := env.Call("POST", "/api/clipboard", "", Map("text", tsv))
+        AssertEq(r["status"], 200)
+        AssertTrue(r["body"]["ok"])
+        AssertEq(A_Clipboard, tsv, "texto na area de transferencia (CRLF e tab intactos)")
+        AssertEq(env.Call("POST", "/api/clipboard", "", Map())["status"], 400, "sem text")
+        AssertEq(env.Call("POST", "/api/clipboard", "", Map("text", 5))["status"], 400, "text nao string")
+        AssertEq(env.Call("POST", "/api/clipboard", "", Map("text", "x", "extra", 1))["status"], 400, "campo desconhecido")
+        AssertEq(env.Call("POST", "/api/clipboard", "", "texto")["status"], 400, "corpo nao e objeto")
+        AssertEq(A_Clipboard, tsv, "recusas nao mexem na area de transferencia")
+        big := env.Call("POST", "/api/clipboard", "", Map("text", Proc.Repeat("a", 1048577)))
+        AssertEq(big["status"], 413, "acima de 1 MB")
+        AssertEq(A_Clipboard, tsv, "413 nao mexe na area de transferencia")
+    } finally {
+        A_Clipboard := saved
+        env.Close()
+    }
 }

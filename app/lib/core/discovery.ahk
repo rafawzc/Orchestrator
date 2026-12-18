@@ -1,13 +1,19 @@
 #Requires AutoHotkey v2.0
 #Include "%A_LineFile%\..\util.ahk"
+#Include "%A_LineFile%\..\panel_schema.ahk"
 ; Descobre os bots dentro de bots\ sem exigir cadastro (porte de internal/bots).
 ;
 ; Um bot e um Map com: id, name, description, version, type, path, entry, command (lista,
 ; opcional), minutes_saved, minutes_per_item, timeout_seconds e close_on_done (0/1).
+; Protocolo 2 (docs\BOT-PANEL.md): o bot.json pode trazer "ui" e "settings", validados por
+; PanelSchema. O bot ganha protocol (1 ou 2), ui e settings (Map normalizado ou ""), ui_error
+; (motivo curto quando um bloco foi descartado ou "").
 ; Ajustes da interface ficam em config\bot_settings.json (Map id -> {minutes_saved?,
 ; minutes_per_item?, timeout_seconds?}), fora das pastas dos bots.
 
 class Discovery {
+    static MaxManifestBytes := 262144
+
     static EntryNames := ["bot.ahk", "main.ahk", "bot.py", "main.py", "bot.bat", "bot.cmd", "bot.ps1", "bot.exe"]
 
     ; def: {minutesSaved, timeoutSec}. Pastas com "." ou "_" no inicio e copias de backup
@@ -77,7 +83,42 @@ class Discovery {
             bot["timeout_seconds"] := Integer(m["timeout_seconds"])
         if m.Has("close_on_done")
             bot["close_on_done"] := m["close_on_done"] ? 1 : 0
+        try {
+            Discovery.ApplyPanel(bot, folder)
+        } catch {
+            Discovery.SetPanel(bot, Map("ui", "", "settings", "", "error", "esquema invalido"))
+        }
         return bot
+    }
+
+    ; Valida os blocos ui/settings do bot.json (entrada nao confiavel). Bloco invalido e descartado.
+    static ApplyPanel(bot, folder) {
+        Discovery.SetPanel(bot, Discovery.ReadPanel(folder))
+    }
+
+    static SetPanel(bot, panel) {
+        bot["ui"] := panel["ui"]
+        bot["settings"] := panel["settings"]
+        bot["ui_error"] := panel["error"]
+        bot["protocol"] := IsObject(panel["ui"]) || IsObject(panel["settings"]) ? 2 : 1
+    }
+
+    static ReadPanel(folder) {
+        none := Map("ui", "", "settings", "", "error", "")
+        manifest := folder "\bot.json"
+        if !FileExist(manifest)
+            return none
+        if (FileGetSize(manifest) > Discovery.MaxManifestBytes) {
+            none["error"] := "bot.json grande demais para validar ui/settings"
+            return none
+        }
+        try text := Fs.ReadText(manifest)
+        catch
+            return none
+        try m := JSON.parse(Trim(text, " `t`r`n"), true)
+        catch
+            return none
+        return Type(m) = "Map" ? PanelSchema.Check(m) : none
     }
 
     static Text(m, key) => (m.Has(key) && Type(m[key]) = "String") ? m[key] : ""
@@ -223,6 +264,12 @@ class Catalog {
                 return b
         }
         return ""
+    }
+
+    ; Bot com bloco "ui" valido (nao pode entrar em cadeia).
+    HasUi(id) {
+        b := this.Lookup(id)
+        return IsObject(b) && IsObject(b["ui"])
     }
 
     SettingsFor(id) => this.settingsMap.Has(id) ? Util.Clone(this.settingsMap[id]) : Map()

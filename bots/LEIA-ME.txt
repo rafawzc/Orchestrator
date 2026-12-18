@@ -41,6 +41,35 @@ O bot escreve linhas na saida padrao:
 Qualquer outra linha vira log. Use:
   #Include "..\_sdk\orchestrator_sdk.ahk"
 
+PAINEL NO ORQUESTRADOR (PROTOCOLO 2, so AutoHotkey)
+---------------------------------------------------
+Bots com blocos "ui" e/ou "settings" no bot.json rodam numa aba do orquestrador
+(botoes, tabela, estatisticas, log, resultados para copiar). Contrato completo:
+app\docs\BOT-PANEL.md. Exemplo pronto: bots/_exemplos/exemplo_painel.
+O orquestrador manda comandos pelo stdin (uma linha JSON cada); o SDK le sem
+bloquear (timer de 100 ms) e chama os seus handlers:
+  OrchOnConfig(fn)            fn(valores Map): valida; lance Error para recusar
+  OrchOnAction("id", fn)      fn(args Map): devolve "" ou Map (vira data) ou lanca Error
+  OrchOnShutdown(fn)          fn(motivo): limpeza; o SDK chama OrchDone e sai (5 s)
+  OrchPanelStart()            liga stdin e heartbeat (30 s), manda status idle
+  OrchConfig()                ultima configuracao aceita (Map)
+  OrchDefer(fn)               trabalho longo depois do ACK (handlers devem ser curtos)
+Saida para o painel (dado real, so na tela; nao repita em OrchLog):
+  OrchUiStatus(estado, msg, atual)   idle|running|paused|stopping|done|error
+  OrchUiSet(Map) / OrchUiSet(id, v)  estatisticas, textos, progresso
+  OrchUiRows(tabela, linhas, remover)   upsert/remocao por chave
+  OrchUiLog(nivel, msg)   OrchUiClear(alvo)
+  OrchConfirm(titulo, msg, timeoutMs)   espera o operador; true/false (use dentro de OrchDefer)
+  OrchResult(id, titulo, colunas, linhas, resumo, colunaStatus)   resultado para copiar
+  OrchAck(id, ok, data, erro)   o SDK ja responde o ACK depois de cada handler
+Limites: linhas de saida < 64 KB (resultados sao divididos em partes de 48 KB).
+Privacidade no painel: OrchUi*, OrchResult e OrchConfirm sao dados ao vivo, so
+em memoria e na tela. OrchLog/OrchInfo/OrchDone (mensagem) sao gravados (mascarados).
+Mensagens de Error lancadas por handlers aparecem no painel e voltam no corpo do
+422: nunca coloque nelas valores de configuracao ou segredos.
+Fora do orquestrador (sem pipe no stdin) nenhum comando chega e nada falha.
+O SDK Python continua no protocolo 1.
+
 GANHO REAL
 ----------
 Ganho = itens processados x minutos_por_item. Chame OrchItems() a cada item

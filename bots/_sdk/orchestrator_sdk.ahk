@@ -31,6 +31,10 @@
 
 ; Todas as saidas vao para o stdout em UTF-8 (sem BOM).
 OrchEmit(line) {
+    if (OrchPanelState.Sink != "") {   ; testes: captura em vez do stdout
+        (OrchPanelState.Sink)(line)
+        return
+    }
     FileAppend(line . "`n", "*", "UTF-8-RAW")
 }
 
@@ -39,6 +43,11 @@ OrchHeartbeat(status := "alive") {
 }
 
 OrchLog(level, message) {
+    level := StrUpper(String(level))
+    switch level, true {  ; mesmos niveis que o host aceita (protocol.ahk)
+        case "DEBUG", "INFO", "WARN", "WARNING", "ERROR":
+        default: level := "INFO"
+    }
     OrchEmit("ORCH_LOG " . level . " " . OrchOneLine(message))
 }
 
@@ -79,6 +88,7 @@ OrchItemsFailed(n := 1) {
 
 ; Avisa que terminou. Bots de janela que nao fecham sozinhos DEVEM chamar isto.
 OrchDone(ok := true, msg := "") {
+    OrchPanelState.DoneSent := true
     line := "ORCH_DONE " . (ok ? "success" : "failed")
     if (msg != "")
         line .= " " . OrchOneLine(msg)
@@ -94,8 +104,7 @@ OrchCount(n) {
 }
 
 OrchOneLine(text) {
-    text := StrReplace(text, "`r", " ")
-    return StrReplace(text, "`n", " ")
+    return RegExReplace(String(text), "[\x00-\x1F]", " ")
 }
 
 ; ---------------------------------------------------------------- pastas
@@ -196,6 +205,8 @@ OrchUniquePath(dir, baseName) {
 
 ; Serializa Map, Array, numeros e textos em JSON valido (com escape).
 JsonDump(value) {
+    if (value is OrchJsonRaw)
+        return value.Text
     if (value is Map) {
         out := ""
         for k, v in value
@@ -232,3 +243,16 @@ JsonQuote(text) {
     }
     return '"' . out . '"'
 }
+
+; Trecho JSON ja pronto (ex.: true/false literais), inserido como esta por JsonDump.
+class OrchJsonRaw {
+    __New(text) {
+        this.Text := text
+    }
+}
+
+; ---------------------------------------------------------------- protocolo 2
+; Leitor de JSON, painel (stdin, ORCH_UI, ORCH_RESULT, ORCH_PROMPT) e ACK.
+; Bots de protocolo 1 podem ignorar: nada daqui roda sem OrchPanelStart().
+#Include "%A_LineFile%\..\orch_json.ahk"
+#Include "%A_LineFile%\..\orchestrator_panel.ahk"

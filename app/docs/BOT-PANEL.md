@@ -60,7 +60,7 @@ Ao receber `shutdown`, o bot tem **5 s** para chamar `OrchDone` e sair. Depois d
 
 ## 3. Bot → orquestrador (stdout)
 
-Novos tipos no mesmo parser de `protocol.ahk`, com o mesmo limite de **64 KB por linha**. O resto do protocolo
+Novos tipos no mesmo parser de `protocol.ahk`, com o mesmo limite de **64 KB por linha** (é o limite efetivo, `Runner.MaxLineBytes`; o 1 MB de 7.1 é só do evento). Aninhamento de JSON acima de 64 níveis é recusado. Acima de 3000 linhas de painel por segundo, o excedente é descartado com aviso único. O resto do protocolo
 1 (`ORCH_LOG`, `ORCH_ITEMS`, `ORCH_DONE`...) continua igual e continua **mascarado e gravado**.
 
 Regra de privacidade do parser (obrigatória): conteúdo de `ORCH_UI`, `ORCH_RESULT`, `ORCH_PROMPT` e `ORCH_ACK`
@@ -242,6 +242,15 @@ Corpo `{"name":"iniciar","args":{"data":"2026-12-18"}}`. Assíncrona: responde q
 | 503 | fila de saída cheia ou orquestrador encerrando |
 | 504 | sem ACK em 10 s (o comando pode ter sido entregue) |
 
+Regras da rota:
+- **Uma ação do operador por vez por bot**: enquanto a anterior espera o ACK, a seguinte recebe 409 "Comando
+  anterior ainda pendente." (`<w>.preview` não tem efeito colateral e fica de fora).
+- **504 = resultado desconhecido**: se nenhum byte do comando saiu pelo pipe, o host o tira da fila (não roda depois);
+  se já saiu (ao menos em parte), o bot pode tê-lo executado. A UI não deve repetir sem olhar o painel.
+- **Dois limites de tamanho**: o corpo da requisição é limitado em *caracteres* (61 440) e a linha do stdin em *bytes*
+  (60 KB depois de serializada em UTF-8); a ponte recusa com 413 mensagens de `/commands` acima de 256 KB sem analisar o JSON.
+- **`when` é conferido contra o último status conhecido** e é best-effort: o ACK do bot é a palavra final.
+
 ### 5.2 `GET /api/bots/{id}/panel` e `DELETE /api/bots/{id}/panel`
 `GET` → 200 com a foto completa (404 se não há painel):
 ```json
@@ -271,30 +280,44 @@ respondida; 409 bot não está rodando; 503 fila cheia.
 {"schema":{"groups":[...],"fields":[...]},"values":{"cc":"cobranca@empresa.com","modo_envio":"rascunho","cob_senha":{"has_value":true}},"updated_at":"2026-12-18T14:00:00Z","missing":[]}
 ```
 `schema`: o bloco `settings` normalizado pela validação (seção 4.2), o mesmo formato do `bot.json`; é
-de onde a UI monta o formulário (`GET /api/bots` não traz o esquema de settings). `missing`: ids `required` sem valor. 404 se o bot não existe ou não tem `settings`.
+de onde a UI monta o formulário (`GET /api/bots` não traz o esquema de settings). `values` traz o valor efetivo
+(padrão quando nada foi salvo). `missing`: ids `required` sem valor. 404 se o bot não existe ou não tem `settings`.
 
 `PUT` corpo `{"values":{...}}`:
-- Campo comum ausente → volta ao `default`.
-- `secret`: texto não vazio = novo valor; ausente = mantém; `{"clear":true}` = apaga.
+- O PUT **substitui tudo**: campo comum ausente → volta ao `default`. Texto vazio explícito (`""`) em `text`/`textarea`
+  não obrigatório vale como vazio; em campo `required` é erro.
+- `secret`: texto não vazio = novo valor; ausente ou `""` = mantém; `{"clear":true}` = apaga (recusado se o campo é `required`).
+- Campo desabilitado por `enabled_if`: não é validado, volta ao `default` e é enviado ao bot com o `default`. Segredo
+  desabilitado continua guardado, mas o bot recebe `""` enquanto estiver desabilitado.
 - Fluxo: valida pelo esquema → se o bot está rodando, envia `cmd:"config"` e espera o ACK (10 s) → só então grava.
+  Bot rodando só com `settings` (sem `ui`, sem painel) não tem como confirmar: o comando é enviado e a gravação segue.
+- Só um PUT por bot por vez: outro enquanto o ACK não chegou responde 409.
+- Recusa do bot (`ok:false`): sempre 422 com a mensagem fixa `O bot recusou a configuração.`; o texto livre do bot
+  não é repassado. Se o bot aceitar mas a gravação falhar, a config anterior é reenviada ao bot (500 informa o resultado).
 
 | Status | Quando |
 |--------|--------|
 | 200 | mesma forma do `GET` |
 | 400 | corpo inválido ou campo desconhecido |
 | 404 | bot sem `settings` |
-| 422 | validação do esquema ou recusa do bot (`details`/`error`); nada é gravado |
+| 409 | já existe um PUT desse bot esperando o ACK |
+| 422 | validação do esquema (`details`) ou recusa do bot (mensagem fixa); nada é gravado |
 | 500 | falha ao gravar arquivo ou Credential Manager; nada parcial fica valendo |
 | 504 | bot rodando não respondeu em 10 s; nada é gravado |
 
 `POST /api/bots/{id}/start` passa a responder **422** `Preencha as configurações obrigatórias.` com
-`details` quando `missing` não está vazio.
+`details` (`field`, `label`, `message`) quando `missing` não está vazio. A regra vale para qualquer início de bot
+(rota, reinício, cadeia, agendamento): o `Runner` recusa com `config_missing` (cadeia: passo `infra_error`).
+Segredo com `has_value` que não pode ser lido do cofre conta como faltando. Se a primeira linha `config` não puder ser
+montada ou enviada, o bot é encerrado e o início falha.
 
 **Segredos**: Windows Credential Manager (`advapi32\CredWriteW`/`CredReadW`/`CredDeleteW`, credencial
 genérica, `TargetName = "OrchestratorV2/<bot_id>/<campo>"`, `CRED_PERSIST_LOCAL_MACHINE`). Se a API falhar
 (política da máquina), usa DPAPI (`crypt32\CryptProtectData`, escopo do usuário) em
 `data\bot_config\<id>.secrets`. O JSON de configuração guarda só `{"has_value":true,"store":"credman"|"dpapi"}`.
 O texto do segredo só sai do cofre para o stdin do bot. Nunca vai para a UI, log, evento ou arquivo em claro.
+Ids usados no nome da credencial e do arquivo: bot `^[A-Za-z0-9_-]{1,64}\z`, campo `^[a-z][a-z0-9_]{0,39}\z`.
+Os buffers dos comandos são zerados depois de escritos no pipe.
 
 ### 5.5 `POST /api/clipboard`
 Corpo `{"text":"..."}` → 200 `{"ok":true}`. O host grava em `A_Clipboard` e confere com `ClipWait(1)`.
@@ -343,15 +366,22 @@ Ações geradas pelo widget (entram sozinhas na lista branca; `<w>` = id do widg
 ### 7.1 Evento
 `{kind:"event", type:"panel", data:{bot_id, execution_id, seq_from, seq_to, resync?, ops:[...]}}`
 
-- Lote a cada ~300 ms por painel. Dentro do lote: `set` mesclado (o último vence), `rows` mesclado por chave,
+- Lote a cada ~300 ms por painel. Ordem: o lote pendente só é enviado antes de eventos `execution`/`chain` (o fim da
+  execução nunca passa na frente das últimas operações); outros eventos (`progress`, `alert`...) não forçam o envio. Dentro do lote: `set` mesclado (o último vence), `rows` mesclado por chave,
   `status` só o último, `log` acumulado (até 200).
 - Mais de 500 linhas alteradas no lote, ou mensagem acima de 1 MB → manda `{"resync":true,"ops":[]}` e a UI busca o `GET /panel`.
 - `seq` cresce a cada operação aplicada. Se `seq_from` não for o último `seq` visto + 1, a UI busca a foto.
+- Formato no evento: `rows` traz também `"key"` (coluna-chave da tabela) e sempre `remove` (lista, pode ser vazia);
+  `log` vem como `{"op":"log","entries":[{ts,level,message}]}` (sempre lista); `resync` é booleano JSON. A ordem de
+  aplicação numa mesma `rows` é: `remove`, depois `rows`. `clear` separa o que veio antes do que veio depois.
+  `clear` com `"*"` limpa tabelas, log e valores (resultados ficam).
 - Operações do evento: as cinco de `ORCH_UI`, mais
   `{"op":"result","result":{"id","title","row_count","summary","incompleto"}}` (sem as linhas; o modal busca a foto),
   `{"op":"prompt","prompt":{...}}`, `{"op":"prompt_closed","id":"p3"}`,
   `{"op":"session","session":"starting"|"running"|"ended","status":"success"|...?}` e
-  `{"op":"limit","target":"fila","message":"..."}`.
+  `{"op":"limit","target":"fila","message":"..."}` e
+  `{"op":"result_removed","id":"lote-1"}` (resultado antigo saiu pelo limite de 20; a UI o remove).
+  O `result` (evento e foto) traz também `truncated` (linhas descartadas por limite de linhas ou de memória).
 
 ### 7.2 Memória e limites
 | Limite | Valor |
@@ -360,9 +390,13 @@ Ações geradas pelo widget (entram sozinhas na lista branca; `<w>` = id do widg
 | Linhas de log | `max_lines` (≤ 500), anel |
 | Resultados por painel | 20 (o mais antigo sai, com `limit`) |
 | Linhas somadas dos resultados | 10000 |
-| Tamanho estimado por painel | 8 MB de texto (soma de `StrLen`) |
+| Tamanho estimado por painel | 8 MB de memória estimada (2 B por caractere, ~64 B por Map/Array, ~48 B por entrada, 16 B por elemento, +120 B por linha de tabela) |
 | Tamanho somado de todos os painéis | 32 MB |
 | Idade máxima | 24 h desde a criação |
+
+Textos de exibição acima do limite são truncados (`status.message`/`current`, `log.message`, resumo do resultado);
+valores de `set`, células, ids e campos de pergunta acima do limite são descartados com um aviso fixo por tipo.
+O relógio de ociosidade começa no último comando do operador **ou** na entrada em estado ocioso (o que for mais recente).
 
 Passou do limite: a escrita nova é descartada e sai um `limit` (uma vez por alvo). Nada é gravado em disco.
 O painel some ao fechar a aba (`DELETE`), ao reiniciar o orquestrador e com 24 h (manutenção periódica).
@@ -386,6 +420,8 @@ O painel some ao fechar a aba (`DELETE`), ao reiniciar o orquestrador e com 24 h
 - **Heartbeat**: o SDK v2 manda `ORCH_HEARTBEAT` a cada 30 s pelo mesmo timer do stdin (timers rodam durante
   `Sleep`). A tolerância atual (180 s) continua gerando alerta: com o SDK v2 a falta de sinal quer dizer bot travado.
 - `ORCH_DONE` de bot com `ui` encerra a sessão (o processo sai sozinho); não existe `close_on_done`.
+- **Ao fechar o orquestrador** o host manda `shutdown` (`reason:"encerrando"`) a todos os bots de protocolo 2 e espera
+  até 5 s + 3 s (caminho de força) + 2 s de folga; depois fecha os dados e sai (o Job Object mata o que sobrar).
 - Vários bots podem ter abas abertas ao mesmo tempo; continua valendo uma execução por bot.
 - As abas ficam **dentro da página Bots**, como guias de navegador: a primeira guia é fixa ("Bots",
   a lista de cards, não fecha); cada sessão aberta vira uma guia com nome do bot, ponto de estado e
@@ -398,7 +434,7 @@ O painel some ao fechar a aba (`DELETE`), ao reiniciar o orquestrador e com 24 h
 |--------|---------|---------|
 | **A. Registro** | `ORCH_LOG`, texto solto, `ORCH_STATE_SET`, nota do `ORCH_DONE`, contagens, execuções, alertas, log técnico | mascarado (`redact`) e gravado, como hoje |
 | **B. Painel ao vivo** | `ORCH_UI`, `ORCH_RESULT`, `ORCH_PROMPT`, `data`/`error` do `ORCH_ACK`, `args` de comandos, prévia de mensagem, texto copiado, respostas de `GET /panel` | **dado real, sem máscara**, só em memória (`PanelStore`, fila do stdin) e na UI. Nunca vai para Store, `applog`, nota de execução, alerta, evento `logs` ou `Debug` |
-| **C. Segredo** | campos `secret` | Credential Manager (ou DPAPI). Só sai para o stdin do bot. A UI recebe `{"has_value":bool}` |
+| **C. Segredo** | campos `secret` | Credential Manager (ou DPAPI). Só sai para o stdin do bot. A UI recebe `{"has_value":bool}`. O DPAPI usa o escopo do usuário e **sem entropia extra**: qualquer processo do mesmo usuário Windows consegue decifrar o `.secrets` (e ler a credencial do Credential Manager); o cofre protege contra arquivo copiado/backup, não contra código rodando como o próprio usuário |
 | Configuração | campos não secretos | `data\bot_config\<id>.json`, sem máscara (é a configuração do próprio operador). Nunca registrada em log |
 
 Regras para quem implementa:
