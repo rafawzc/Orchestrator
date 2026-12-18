@@ -106,6 +106,9 @@ SdkT6() {
     big := Buffer(OrchLineBuffer.MaxBytes + 10, 0x41)
     AssertEq(lb.Feed(big, big.Size).Length, 0)
     AssertEq(lb.Pending, 0)
+    tail := SdkBytes("resto da linha gigante`n{}`n")
+    lines := lb.Feed(tail, tail.Size)
+    AssertEq(lines.Length, 1, "descarta ate a quebra e volta a ler")
     ok := SdkBytes("{}`n")
     AssertEq(lb.Feed(ok, ok.Size).Length, 1)
 }
@@ -315,3 +318,92 @@ Test("sdk ui: linhas ORCH_UI com op correto", SdkT18)
 Test("sdk ui: linha maior que 64 KB nunca e emitida", SdkT19)
 Test("sdk confirm: devolve a resposta do operador", SdkT20)
 Test("sdk confirm: recusa, tempo esgotado e shutdown devolvem false", SdkT21)
+
+Test("sdk resultado: linha enorme multicoluna nao-ASCII cabe e avisa", SdkT_RowGrande)
+SdkT_RowGrande() {
+    SdkReset()
+    cols := []
+    row := []
+    Loop 20 {
+        cols.Push(Map("id", "c" A_Index, "label", Format("{:100}", "rotulo")))
+        row.Push(StrReplace(Format("{:2000}", ""), " ", "ç"))
+    }
+    lines := OrchResultLines("big", "Big", cols, [row, ["ok"]])
+    got := 0
+    for line in lines {
+        AssertTrue(SdkByteLen(line) <= OrchPanelState.ResultChunkBytes + 40, "linha grande demais")
+        parsed := SdkJsonOf(line, "ORCH_RESULT")
+        if (parsed["op"] = "rows")
+            got += parsed["rows"].Length
+        if (parsed["op"] = "begin")
+            AssertTrue(StrLen(parsed["columns"][1]["label"]) <= 60, "rotulo cortado")
+    }
+    AssertEq(got, 2, "nenhuma linha some")
+    AssertContains(SdkCapture.Lines[1], "ORCH_LOG WARN")
+}
+
+Test("sdk resultado: linha que nao e Array lanca erro", SdkT_RowInvalida)
+SdkT_RowInvalida() {
+    threw := false
+    try {
+        OrchResultLines("x", "X", [Map("id", "a", "label", "A")], ["texto"])
+    } catch {
+        threw := true
+    }
+    AssertTrue(threw)
+}
+
+Test("sdk shutdown: stdout quebrado nao impede a saida", SdkT_ShutdownSinkQuebrado)
+SdkT_ShutdownSinkQuebrado() {
+    SdkReset()
+    OrchPanelState.Sink := (line) => Sdk_Throw()
+    OrchHandleLine('{"cmd":"shutdown","id":1,"args":{}}')
+    AssertEq(SdkCapture.Exited, 1)
+}
+
+Test("sdk tick: falha de stdout nao lanca", SdkT_TickSeguro)
+SdkT_TickSeguro() {
+    SdkReset()
+    OrchPanelState.Sink := (line) => Sdk_Throw()
+    OrchPanelState.LastBeat := 0
+    OrchPanelTick()
+    Critical "Off"
+    AssertTrue(true)
+}
+
+Test("sdk json: inteiro que estoura int64 vira Float; infinito e erro", SdkT_JsonNumeros)
+SdkT_JsonNumeros() {
+    v := OrchJsonParse("[99999999999999999999, 9223372036854775807]")
+    AssertTrue(v[1] > 9.9e19, "nao pode dar a volta")
+    AssertEq(v[2], 9223372036854775807)
+    threw := false
+    try {
+        OrchJsonParse("[1e999]")
+    } catch {
+        threw := true
+    }
+    AssertTrue(threw)
+}
+
+Test("sdk comandos: id nao inteiro vira 0; prompt_reply sem pergunta e ignorado", SdkT_IdEReply)
+SdkT_IdEReply() {
+    SdkReset()
+    OrchHandleLine('{"cmd":"ping","id":"abc","args":{}}')
+    AssertEq(SdkJsonOf(SdkCapture.Lines[1], "ORCH_ACK")["id"], 0)
+    OrchHandleLine('{"cmd":"prompt_reply","id":1,"args":{"prompt_id":"p9","answer":true}}')
+    AssertEq(OrchPanelState.Replies.Count, 0)
+}
+
+Test("sdk confirm: so true literal confirma", SdkT_ConfirmEstrito)
+SdkT_ConfirmEstrito() {
+    SdkReset()
+    SetTimer(() => OrchHandleLine('{"cmd":"prompt_reply","id":3,"args":{"prompt_id":"p1","answer":"sim"}}'), -100)
+    AssertFalse(OrchConfirm("T", "M"))
+}
+
+Test("sdk log: nivel fora da lista vira INFO e controles viram espaco", SdkT_LogSaneado)
+SdkT_LogSaneado() {
+    SdkReset()
+    OrchLog("FATAL`nX", "a" Chr(1) "b" Chr(27) "c`td")
+    AssertEq(SdkCapture.Lines[1], "ORCH_LOG INFO a b c d")
+}

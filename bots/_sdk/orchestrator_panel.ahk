@@ -28,6 +28,7 @@ class OrchPanelState {
     static ShutdownHandler := ""
     static Values := Map()
     static Replies := Map()
+    static Pending := Map()
     static Warned := Map()
     static PromptSeq := 0
     static ShuttingDown := false
@@ -55,6 +56,7 @@ OrchPanelReset() {
     OrchPanelState.ShutdownHandler := ""
     OrchPanelState.Values := Map()
     OrchPanelState.Replies := Map()
+    OrchPanelState.Pending := Map()
     OrchPanelState.Warned := Map()
     OrchPanelState.PromptSeq := 0
     OrchPanelState.ShuttingDown := false
@@ -199,7 +201,10 @@ OrchUiClear(target) {
 ; columns: lista de Map("id", ..., "label", ...). rows: listas na ordem das colunas.
 OrchResultLines(id, title, columns, rows, summary := "", statusCol := "") {
     lines := []
-    begin := Map("op", "begin", "id", id, "title", OrchClip(title, 120), "columns", columns)
+    cols := []
+    for col in columns
+        cols.Push(Map("id", col["id"], "label", OrchClip(col["label"], 60)))
+    begin := Map("op", "begin", "id", id, "title", OrchClip(title, 120), "columns", cols)
     if (statusCol != "")
         begin["status_column"] := statusCol
     lines.Push("ORCH_RESULT " . JsonDump(begin))
@@ -210,18 +215,15 @@ OrchResultLines(id, title, columns, rows, summary := "", statusCol := "") {
     chunk := ""
     chunkBytes := OrchByteLen(head) + 2
     for row in rows {
-        cells := []
-        for cell in row
-            cells.Push((cell is Number) ? cell : OrchClip(cell, OrchPanelState.MaxCellChars))
-        piece := JsonDump(cells)
+        if !(row is Array)
+            throw Error("Cada linha do resultado precisa ser um Array (celulas na ordem das colunas).", -1)
+        piece := OrchFitRow(row, limit - OrchByteLen(head) - 4)
         pieceBytes := OrchByteLen(piece) + 1
         if (chunkBytes + pieceBytes > limit && chunk != "") {
             lines.Push(head . chunk . "]}")
             chunk := ""
             chunkBytes := OrchByteLen(head) + 2
         }
-        if (chunkBytes + pieceBytes > limit)
-            continue   ; uma linha sozinha acima do limite e descartada
         chunk .= (chunk = "" ? "" : ",") . piece
         chunkBytes += pieceBytes
     }
@@ -235,9 +237,37 @@ OrchResultLines(id, title, columns, rows, summary := "", statusCol := "") {
     return lines
 }
 
+; Serializa a linha cortando as celulas (por caracteres, pela metade, ate caber
+; em maxBytes). Se nem assim couber, devolve uma linha-aviso. Avisa uma vez.
+OrchFitRow(row, maxBytes) {
+    maxChars := OrchPanelState.MaxCellChars
+    loop {
+        cells := []
+        for cell in row
+            cells.Push((cell is Number) ? cell : OrchClip(cell, maxChars))
+        piece := JsonDump(cells)
+        if (OrchByteLen(piece) <= maxBytes)
+            break
+        if (maxChars <= 8) {
+            cells := ["(linha grande demais, cortada)"]
+            piece := JsonDump(cells)
+            break
+        }
+        maxChars := maxChars // 2
+    }
+    if (maxChars < OrchPanelState.MaxCellChars || cells.Length = 1 && row.Length != 1)
+        OrchPanelWarnOnce("result_row", "ORCH_RESULT: linha grande demais, celulas cortadas")
+    return piece
+}
+
 OrchResult(id, title, columns, rows, summary := "", statusCol := "") {
-    for line in OrchResultLines(id, title, columns, rows, summary, statusCol)
+    for line in OrchResultLines(id, title, columns, rows, summary, statusCol) {
+        if (OrchByteLen(line) > OrchPanelState.MaxLineBytes) {
+            OrchPanelWarnOnce("ORCH_RESULT", "ORCH_RESULT: linha acima de 64 KB descartada")
+            continue
+        }
         OrchEmit(line)
+    }
 }
 
 ; ---------------------------------------------------------------- confirmacao
@@ -259,12 +289,22 @@ OrchConfirm(title, message, timeoutMs := 0, okLabel := "", cancelLabel := "") {
         prompt["cancel_label"] := OrchClip(cancelLabel, 30)
     if !OrchPanelEmit("ORCH_PROMPT", prompt)
         return false
+    OrchPanelState.Pending[id] := true
+    try {
+        return OrchWaitReply(id, timeoutMs)
+    } finally {
+        OrchPanelState.Pending.Delete(id)
+        if OrchPanelState.Replies.Has(id)
+            OrchPanelState.Replies.Delete(id)
+    }
+}
+
+OrchWaitReply(id, timeoutMs) {
     started := A_TickCount
     loop {
         if OrchPanelState.Replies.Has(id) {
             answer := OrchPanelState.Replies[id]
-            OrchPanelState.Replies.Delete(id)
-            return answer ? true : false
+            return (answer is Integer && answer = 1)   ; so o true literal confirma
         }
         if (OrchPanelState.ShuttingDown || OrchPanelState.PipeClosed)
             return false
@@ -289,6 +329,7 @@ OrchHandleLine(line) {
         return
     }
     id := cmd.Get("id", 0)
+    id := IsInteger(id) ? Integer(id) : 0
     args := cmd.Get("args", "")
     if !(args is Map)
         args := Map()
@@ -298,11 +339,13 @@ OrchHandleLine(line) {
         case "config":
             OrchApplyConfig(id, args)
         case "prompt_reply":
-            OrchPanelState.Replies[String(args.Get("prompt_id", ""))] := args.Get("answer", 0)
+            promptId := String(args.Get("prompt_id", ""))
+            if OrchPanelState.Pending.Has(promptId)   ; resposta a pergunta que nao existe e ignorada
+                OrchPanelState.Replies[promptId] := args.Get("answer", 0)
         case "ping":
             OrchAck(id, true)
         case "shutdown":
-            OrchAck(id, true)
+            try OrchAck(id, true)
             OrchShutdown(String(args.Get("reason", "")))
         default:
             OrchAck(id, false, "", "Comando desconhecido.")
@@ -345,8 +388,10 @@ OrchShutdown(reason) {
     if (OrchPanelState.ShutdownHandler != "") {
         try (OrchPanelState.ShutdownHandler)(reason)
     }
-    if !OrchPanelState.DoneSent
-        OrchDone(true, "Sessao encerrada")
+    try {
+        if !OrchPanelState.DoneSent
+            OrchDone(true, "Sessao encerrada")
+    }   ; stdout quebrado nao pode impedir a saida
     (OrchPanelState.ExitFn)()
 }
 
@@ -360,6 +405,7 @@ class OrchLineBuffer {
     __New() {
         this.data := Buffer(0)
         this.len := 0
+        this.discarding := false
     }
 
     Pending => this.len
@@ -368,13 +414,26 @@ class OrchLineBuffer {
         lines := []
         if (count <= 0)
             return lines
+        ptr := IsObject(src) ? src.Ptr : src
+        if (this.discarding) {   ; descarta o resto da linha que estourou o limite
+            skip := 0
+            while (skip < count && NumGet(ptr, skip, "UChar") != 10)
+                skip += 1
+            if (skip >= count)
+                return lines
+            this.discarding := false
+            ptr += skip + 1
+            count -= skip + 1
+            if (count <= 0)
+                return lines
+        }
         if (this.data.Size < this.len + count) {
             grown := Buffer(Max(this.len + count, this.data.Size * 2))
             if (this.len > 0)
                 DllCall("RtlMoveMemory", "Ptr", grown, "Ptr", this.data, "UPtr", this.len)
             this.data := grown
         }
-        DllCall("RtlMoveMemory", "Ptr", this.data.Ptr + this.len, "Ptr", src, "UPtr", count)
+        DllCall("RtlMoveMemory", "Ptr", this.data.Ptr + this.len, "Ptr", ptr, "UPtr", count)
         scanFrom := this.len
         this.len += count
 
@@ -393,7 +452,10 @@ class OrchLineBuffer {
         }
         rest := this.len - start
         if (rest > OrchLineBuffer.MaxBytes)
-            rest := 0   ; linha absurda sem quebra: descarta
+        {
+            rest := 0   ; linha absurda sem quebra: descarta ate a proxima quebra
+            this.discarding := true
+        }
         if (rest > 0 && start > 0)
             DllCall("RtlMoveMemory", "Ptr", this.data, "Ptr", this.data.Ptr + start, "UPtr", rest)
         this.len := rest
@@ -442,11 +504,16 @@ OrchPanelPump() {
 
 OrchPanelTick() {
     Critical
-    if (A_TickCount - OrchPanelState.LastBeat >= OrchPanelState.HeartbeatMs) {
-        OrchPanelState.LastBeat := A_TickCount
-        OrchHeartbeat()
+    try {
+        if (A_TickCount - OrchPanelState.LastBeat >= OrchPanelState.HeartbeatMs) {
+            OrchPanelState.LastBeat := A_TickCount
+            OrchHeartbeat()
+        }
+        OrchPanelPump()
+    } catch {
+        ; sem dialogo de erro: aviso fixo (se o stdout tambem falhar, segue calado)
+        try OrchPanelWarnOnce("tick", "Falha no leitor de comandos do painel.")
     }
-    OrchPanelPump()
 }
 
 ; Liga o painel: leitor do stdin (~100 ms), heartbeat a cada 30 s e status "idle"

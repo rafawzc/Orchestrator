@@ -3,6 +3,8 @@
 ; Codigo proprio, sem dependencias. Objeto -> Map, lista -> Array,
 ; true/false -> 1/0, null -> "", numeros -> Integer ou Float.
 ; O escritor (JsonDump/JsonQuote) fica em orchestrator_sdk.ahk.
+; Leitor TOLERANTE: aceita zeros a esquerda e substitutos UTF-16 soltos. Serve
+; para ler os comandos do orquestrador, nao para validar JSON de terceiros.
 ; ============================================================================
 
 ; Converte texto JSON em valor AHK. Lanca Error se o texto for invalido.
@@ -149,9 +151,16 @@ class OrchJsonReader {
             this.Fail("numero invalido")
         this.i += StrLen(m[0])
         if (m[1] = "" && m[2] = "") {
-            try return Integer(m[0])
+            try {
+                whole := Integer(m[0])
+                if (String(whole) = m[0])   ; senao estourou int64 ou tem zeros a esquerda
+                    return whole
+            }
         }
-        return Float(m[0])
+        value := Float(m[0])
+        if RegExMatch(String(value), "i)inf|nan")
+            this.Fail("numero fora do intervalo")
+        return value
     }
 
     ParseLiteral() {

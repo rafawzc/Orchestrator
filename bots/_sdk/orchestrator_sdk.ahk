@@ -43,6 +43,9 @@ OrchHeartbeat(status := "alive") {
 }
 
 OrchLog(level, message) {
+    level := StrUpper(String(level))
+    if (level != "INFO" && level != "WARN" && level != "ERROR")
+        level := "INFO"
     OrchEmit("ORCH_LOG " . level . " " . OrchOneLine(message))
 }
 
@@ -99,8 +102,7 @@ OrchCount(n) {
 }
 
 OrchOneLine(text) {
-    text := StrReplace(text, "`r", " ")
-    return StrReplace(text, "`n", " ")
+    return RegExReplace(String(text), "[\x00-\x1F]", " ")
 }
 
 ; ---------------------------------------------------------------- pastas
