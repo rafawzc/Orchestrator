@@ -105,14 +105,14 @@ class Discovery {
 
     static ReadPanel(folder) {
         none := Map("ui", "", "settings", "", "error", "")
-        file := folder "\bot.json"
-        if !FileExist(file)
+        manifest := folder "\bot.json"
+        if !FileExist(manifest)
             return none
-        if (FileGetSize(file) > Discovery.MaxManifestBytes) {
+        if (FileGetSize(manifest) > Discovery.MaxManifestBytes) {
             none["error"] := "bot.json grande demais para validar ui/settings"
             return none
         }
-        try text := Fs.ReadText(file)
+        try text := Fs.ReadText(manifest)
         catch
             return none
         try m := JSON.parse(Trim(text, " `t`r`n"), true)
