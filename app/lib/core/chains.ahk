@@ -8,7 +8,7 @@
 
 class ChainError extends Error {
     ; kind: "invalid" (400), "not_found" (404), "duplicate" (409), "already" (409),
-    ; "closed" (503) ou "internal" (500).
+    ; "panel" (422), "closed" (503) ou "internal" (500).
     __New(kind, msg) {
         super.__New(msg)
         this.kind := kind
@@ -19,14 +19,16 @@ class Chains {
     static MaxNameLen := 80
     static MaxSteps := 50
 
-    ; exists(botId) confere os passos (0 = nao confere).
-    __New(cfg, store, runner, pub, exists := 0) {
+    ; exists(botId) confere os passos (0 = nao confere). hasUi(botId) diz se o bot tem painel
+    ; (ui): esses bots nao entram em cadeia (0 = nao confere).
+    __New(cfg, store, runner, pub, exists := 0, hasUi := 0) {
         this.file := cfg.ConfigDir "\chains.json"
         this.handoffDir := cfg.HandoffDir
         this.st := store
         this.runner := runner
         this.pub := pub
         this.exists := exists
+        this.hasUi := hasUi
         this.items := []
         this.active := Map()
         this.closed := false
@@ -96,6 +98,16 @@ class Chains {
         return ""
     }
 
+    ; Bot com painel (ui) e interativo: nao roda sem operador, entao nao entra em cadeia.
+    CheckNoPanel(steps) {
+        if !this.hasUi
+            return
+        for id in steps {
+            if this.hasUi.Call(id)
+                throw ChainError("panel", "O bot " id " tem painel e não pode entrar em cadeias.")
+        }
+    }
+
     ; Cria (id vazio) ou atualiza uma cadeia. Nomes sao unicos (sem diferenciar maiusculas).
     ; c: Map com name, steps e stop_on_error. Lanca ChainError.
     Save(c) {
@@ -103,6 +115,7 @@ class Chains {
         msg := this.Validate(x)
         if (msg != "")
             throw ChainError("invalid", msg)
+        this.CheckNoPanel(x["steps"])
         for other in this.items {
             if (other["id"] != x["id"] && StrLower(other["name"]) = StrLower(x["name"]))
                 throw ChainError("duplicate", "Já existe uma cadeia com esse nome.")
@@ -163,6 +176,7 @@ class Chains {
             throw ChainError("closed", "O orquestrador está encerrando.")
         if this.active.Has(id)
             throw ChainError("already", "Esta cadeia já está rodando.")
+        this.CheckNoPanel(chain["steps"])
         this.active[id] := true
         steps := []
         for b in chain["steps"]

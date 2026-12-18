@@ -48,6 +48,8 @@ class DataRoutes {
                 return Router.Err(409, "Já existe uma cadeia com esse nome.")
             case "already":
                 return Router.Err(409, "Esta cadeia já está rodando.")
+            case "panel":
+                return Router.Err(422, e.Message)
             case "closed":
                 return Router.Err(503, "O orquestrador está encerrando.")
         }
