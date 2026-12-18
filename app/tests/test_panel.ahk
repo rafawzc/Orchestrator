@@ -643,3 +643,41 @@ PanelInvalidLine() {
     AssertContains(logs, "INFO|fim")
     env.Close()
 }
+
+Test("painel: bot descoberto com ui roda, painel recebe os dados e panel_open aparece", PanelIntegration)
+
+PanelIntegration() {
+    env := RouterEnv()
+    botJson := '{"id":"exp","name":"Exemplo","entry":"bot.ahk","type":"ahk","ui":{"idle_timeout_minutes":30,'
+        . '"actions":[{"id":"iniciar","label":"Iniciar","style":"primary","when":["idle","done"]}],"toolbar":["iniciar"],'
+        . '"widgets":[{"id":"estado","type":"status"},'
+        . '{"id":"resumo","type":"stats","items":[{"id":"total","label":"Total"},{"id":"falhas","label":"Falhas","tone":"error"}]},'
+        . '{"id":"progresso","type":"progress","label":"Andamento"},{"id":"dica","type":"text","label":"Dica"},'
+        . '{"id":"fila","type":"table","label":"Itens","key":"codigo","max_rows":2,"columns":[{"id":"codigo","label":"Codigo"},{"id":"nome","label":"Nome"}]},'
+        . '{"id":"log","type":"log","max_lines":50}],"results":{"label":"Ver resultados"}}}'
+    lines := 'ORCH_UI {"op":"status","state":"running","message":"Rodando"}`n'
+    lines .= 'ORCH_UI {"op":"set","values":{"total":3,"falhas":1,"dica":"oi","progresso":{"current":1,"total":3}}}`n'
+    lines .= 'ORCH_UI {"op":"rows","table":"fila","rows":[{"codigo":"A","nome":"x"},{"codigo":"B","nome":"y"},{"codigo":"C","nome":"z"}]}`n'
+    lines .= 'ORCH_UI {"op":"log","level":"info","message":"ok"}`n'
+    lines .= 'ORCH_RESULT {"op":"begin","id":"r1","title":"R","columns":[{"id":"a","label":"A"}],"rows":[["1"]],"end":true,"summary":"1"}`n'
+    env.AddBot("exp", 'FileAppend(FileRead(A_ScriptDir "\lines.txt", "UTF-8"), "*", "UTF-8-RAW")', botJson)
+    WriteText(env.root "\bots\exp\lines.txt", lines)
+    b := env.Call("GET", "/api/bots")["body"][1]
+    AssertTrue(b["ui_error"] == JSON.null, "esquema valido")
+    AssertEq(b["panel_open"] == JSON.false, true)
+    env.ctx.runner.Start("exp")
+    AssertTrue(WaitFor(() => !env.ctx.runner.runs.Has("exp"), 20000))
+    s := env.Call("GET", "/api/bots/exp/panel")
+    AssertEq(s["status"], 200)
+    s := s["body"]
+    AssertEq(s["state"], "running")
+    AssertEq(s["values"]["total"], 3)
+    AssertEq(s["values"]["progresso"]["current"], 1)
+    AssertEq(s["values"]["dica"], "oi")
+    AssertEq(s["tables"]["fila"]["rows"].Length, 2, "max_rows do esquema normalizado")
+    AssertEq(s["limits"].Length, 1)
+    AssertEq(s["log"].Length, 1)
+    AssertEq(s["results"][1]["rows"].Length, 1)
+    AssertEq(env.Call("GET", "/api/bots")["body"][1]["panel_open"] == JSON.true, true)
+    env.Close()
+}

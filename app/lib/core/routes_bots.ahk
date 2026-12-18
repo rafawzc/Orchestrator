@@ -41,18 +41,18 @@ class BotRoutes {
                 "minutes", st["minutes_measured"] + st["minutes_estimated"], "gain_mode", DayStat.GainMode(st))
         }
         v["week"] := w
-        BotRoutes.AddPanelFields(v, b)
+        BotRoutes.AddPanelFields(ctx, v, b)
         return v
     }
 
     ; Campos do protocolo 2 (docs\BOT-PANEL.md, 5.6). O esquema de settings nao sai aqui.
-    static AddPanelFields(v, b) {
+    static AddPanelFields(ctx, v, b) {
         v["protocol"] := b["protocol"]
         v["ui"] := IsObject(b["ui"]) ? b["ui"] : Jsn.Null
         v["ui_error"] := b["ui_error"] != "" ? b["ui_error"] : Jsn.Null
         v["has_settings"] := Jsn.Bool(IsObject(b["settings"]))
         v["config_missing"] := []  ; TODO passo 4: ids required sem valor, lidos da configuracao salva
-        v["panel_open"] := Jsn.Bool(false)  ; TODO passo 3: true quando o PanelStore tem painel do bot
+        v["panel_open"] := Jsn.Bool(ctx.panels.Has(b["id"]))
     }
 
     static Views(ctx, list) {
