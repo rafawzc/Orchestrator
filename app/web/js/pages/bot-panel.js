@@ -41,7 +41,7 @@ function createView(bot) {
   const ui = bot.ui;
   const actions = new Map(ui.actions.map((a) => [a.id, a]));
   const session = panels.open(id);
-  const ctx = { botId: id, actions, getSession: () => panels.get(id) || session, watch: (fn) => panels.watch(id, fn) };
+  const ctx = { botId: id, actions, getSession: () => panels.get(id) || session, watch: (fn) => panels.watchExisting(id, fn) };
 
   const headHost = h('div');
   const bodyHost = h('div', { class: 'panel-body' });
@@ -50,6 +50,7 @@ function createView(bot) {
   let built = null; // { toolbar, widgets, banner, limits } enquanto o painel existe
   let timer = 0;
   let attached = false;
+  let disposed = false;
   let scrolls = null;
   const pending = new Set();
 
@@ -57,6 +58,7 @@ function createView(bot) {
     const s = ctx.getSession();
     const live = panels.isLive(s);
     const buttons = [];
+    if (ui.results && s.results.some((r) => r.truncated)) buttons.push(h('span', { class: 'tag tag-estimado', title: 'Algumas linhas passaram do limite e foram descartadas.', text: 'Resultado incompleto: limite atingido' }));
     if (ui.results && s.results.length) buttons.push(h('button', { class: 'btn', type: 'button', text: ui.results.label || 'Ver resultados', onclick: () => openResults(id, ui) }));
     if (live) buttons.push(h('button', { class: 'btn btn-danger-ghost', type: 'button', text: 'Encerrar sessão', onclick: endSession }));
     else buttons.push(h('button', { class: 'btn btn-primary', type: 'button', text: s.panel ? 'Nova sessão' : 'Iniciar sessão', onclick: startSession }));
@@ -152,6 +154,7 @@ function createView(bot) {
     root,
     sig: JSON.stringify(ui),
     attach() {
+      if (disposed) return;
       attached = true;
       pending.clear();
       paint(new Set(['*']));
@@ -161,12 +164,14 @@ function createView(bot) {
       }
     },
     detach() {
+      if (disposed) return; // a aba já foi fechada: nada a guardar
       attached = false;
       clearTimeout(timer);
       timer = 0;
       scrolls = { page: window.scrollY, boxes: [...root.querySelectorAll(SCROLL_BOXES)].map((el) => [el, el.scrollTop]) };
     },
     dispose() {
+      disposed = true;
       attached = false;
       clearTimeout(timer);
       unwatch();

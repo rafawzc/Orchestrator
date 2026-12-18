@@ -238,3 +238,15 @@ test('formatCell: bordas de dinheiro, data e número', () => {
   assert.equal(formatCell(0, 'text'), '0');
   assert.equal(formatCell(undefined, 'text'), '');
 });
+
+test('result_removed tira o resultado; truncated do resumo é mantido', () => {
+  const s = loaded();
+  applyOp(s, { op: 'result', result: { id: 'a', title: 'A', row_count: 5, truncated: true } });
+  applyOp(s, { op: 'result', result: { id: 'b', title: 'B', row_count: 1, truncated: false } });
+  assert.equal(s.results.find((r) => r.id === 'a').truncated, true);
+  const dirty = applyOp(s, { op: 'result_removed', id: 'a' });
+  assert.deepEqual(s.results.map((r) => r.id), ['b']);
+  assert.ok(dirty.has('results'));
+  applyOp(s, { op: 'result_removed', id: 'nao-existe' });
+  assert.equal(s.results.length, 1);
+});

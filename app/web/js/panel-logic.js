@@ -199,6 +199,10 @@ export function applyOp(s, op) {
       if (op.result) upsertResult(s, op.result);
       dirty.add('results');
       break;
+    case 'result_removed': // resultado antigo saiu pelo limite de 20 do host
+      s.results = s.results.filter((r) => r.id !== op.id);
+      dirty.add('results');
+      break;
     case 'prompt':
       if (op.prompt && !s.prompts.some((p) => p.id === op.prompt.id)) s.prompts.push(op.prompt);
       dirty.add('prompts');

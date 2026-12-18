@@ -7,6 +7,8 @@ const TICK_MS = 600;
 const FLUSH_MS = 300;
 const STARTUP_MS = 700;
 const IMPORT_BATCH = 500;
+const MOCK_RESULTS_MAX = 3; // o host real guarda 20; aqui 3 para exercitar result_removed
+const MOCK_RESULT_ROWS = 1000; // teto de linhas por resultado no mock, para exercitar truncated
 const NAMES = ['Ana Exemplo', 'Bruno Teste', 'Carla Modelo', 'Diego Ficticio', 'Elisa Demo', 'Fabio Amostra', 'Gabi Ficcao', 'Hugo Ilustrativo'];
 const SAMPLE_VARS = { nome: 'Maria Exemplo', ficha: '2026001', email: 'maria@exemplo.invalid', acordo: '4410', vencimento: '31/12/2026', pix: '00020126-EXEMPLO' };
 
@@ -212,8 +214,14 @@ export function createPanelMock({ hostEvent, need, HttpError, bots, startExec, f
   }
 
   function addResult(ss, result, summary) {
-    ss.fullResults.push({ ...result, summary, incompleto: false });
-    emit(ss, { op: 'result', result: { id: result.id, title: result.title, row_count: result.rows.length, summary, incompleto: false } });
+    const truncated = result.rows.length > MOCK_RESULT_ROWS;
+    const kept = truncated ? { ...result, rows: result.rows.slice(0, MOCK_RESULT_ROWS) } : result;
+    ss.fullResults.push({ ...kept, summary, incompleto: false, truncated });
+    emit(ss, { op: 'result', result: { id: kept.id, title: kept.title, row_count: kept.rows.length, summary, incompleto: false, truncated } });
+    while (ss.fullResults.length > MOCK_RESULTS_MAX) {
+      const old = ss.fullResults.shift();
+      emit(ss, { op: 'result_removed', id: old.id });
+    }
   }
 
   function askToStart(ss, message, begin) {

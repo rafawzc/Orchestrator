@@ -43,5 +43,5 @@ export function init() {
 }
 
 export const {
-  list, get, isOpen, watch, watchList, open, refresh, tone, startSession, stopSession, close, isLive, hasPanel,
+  list, get, isOpen, watch, watchExisting, watchList, open, refresh, tone, startSession, stopSession, close, isLive, hasPanel,
 } = store;

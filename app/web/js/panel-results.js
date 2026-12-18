@@ -4,17 +4,18 @@ import { h, replace, debounce } from './dom.js';
 import { api } from './api.js';
 import { fmtInt } from './format.js';
 import { toast, openModal, emptyState, errorState } from './ui.js';
-import { refresh, get, watch } from './panels.js';
+import { refresh, get, watchExisting } from './panels.js';
 import { toTsv, statusGroups } from './panel-logic.js';
 import { describeError } from './panel-fields.js';
 
 const PREVIEW_ROWS = 50;
+export const TRUNCATED_TEXT = 'Resultado incompleto: limite atingido. Linhas além do limite foram descartadas.';
 const RELOAD_DEBOUNCE_MS = 400;
 
-async function copy(columns, rows, header) {
+async function copy(columns, rows, header, truncated) {
   try {
     await api.copyText(toTsv(columns, rows, { header }));
-    toast(`Copiado: ${fmtInt(rows.length)} ${rows.length === 1 ? 'linha' : 'linhas'}.`, 'success');
+    toast(`Copiado: ${fmtInt(rows.length)} ${rows.length === 1 ? 'linha' : 'linhas'}.${truncated ? ' Resultado incompleto: limite atingido.' : ''}`, truncated ? 'warn' : 'success');
   } catch (err) {
     toast(describeError(err), 'error');
   }
@@ -36,14 +37,15 @@ function resultBlock(result, headerDefault, reload) {
       h('div', null, h('h3', { text: result.title }),
         h('p', { class: 'muted small', text: [loaded ? `${fmtInt(rows.length)} linhas` : '', result.summary, result.incompleto ? 'Resultado incompleto: o bot terminou antes de fechá-lo.' : ''].filter(Boolean).join(' · ') }))),
     h('div', { class: 'actions' },
-      copyButton('Copiar', () => copy(columns, rows, false), !headerDefault, blocked),
-      copyButton('Copiar com cabeçalho', () => copy(columns, rows, true), headerDefault, blocked)),
+      copyButton('Copiar', () => copy(columns, rows, false, result.truncated), !headerDefault, blocked),
+      copyButton('Copiar com cabeçalho', () => copy(columns, rows, true, result.truncated), headerDefault, blocked)),
+    result.truncated ? h('p', { class: 'warn-box', role: 'status', text: TRUNCATED_TEXT }) : null,
     !loaded ? h('p', { class: 'error-text', role: 'alert' }, 'As linhas deste resultado não chegaram. ', h('button', { class: 'btn', type: 'button', text: 'Tentar de novo', onclick: reload })) : null,
     loaded && rows.length === 0 ? h('p', { class: 'muted small', text: 'Este resultado não tem linhas para copiar.' }) : null,
     groups.length
       ? h('div', { class: 'status-copy' }, h('span', { class: 'eyebrow', text: 'Copiar por status' }),
         h('div', { class: 'chips' }, groups.map((g) => h('button', {
-          class: 'chip', type: 'button', text: `${g.status} (${fmtInt(g.rows.length)})`, onclick: () => copy(columns, g.rows, headerDefault),
+          class: 'chip', type: 'button', text: `${g.status} (${fmtInt(g.rows.length)})`, onclick: () => copy(columns, g.rows, headerDefault, result.truncated),
         }))))
       : null,
     h('div', { class: 'table-wrap panel-table' }, h('table', { class: 'table compact' },
@@ -71,7 +73,7 @@ export async function openResults(botId, ui) {
   }
   const reloadSoon = debounce(reload, RELOAD_DEBOUNCE_MS);
   // Um resultado novo chega como resumo: relê a foto para ter as linhas, com o modal aberto.
-  const unwatch = watch(botId, (dirty) => { if (open && dirty.has('results')) reloadSoon(); });
+  const unwatch = watchExisting(botId, (dirty) => { if (open && dirty.has('results')) reloadSoon(); });
   openModal({ title: (ui.results && ui.results.label) || 'Resultados', content: body, wide: true, onClose: () => { open = false; reloadSoon.cancel(); unwatch(); } });
   await reload();
 }

@@ -10,6 +10,8 @@ export const END_WAIT_MS = 20000;
 export const END_POLL_MS = 500;
 const END_REFRESH_EVERY = 4;
 const RETRY_LOAD_MS = 1000;
+export const MAX_RETRIES = 30; // tentativas agendadas seguidas antes de desistir com erro
+const MAX_RETRY_BACKOFF = 5; // o intervalo cresce até 5 s
 
 // Só tipo e status do erro: a mensagem pode carregar dado de painel.
 export const safeError = (err) => `${(err && err.name) || 'Error'}${err && err.status ? ` ${err.status}` : ''}`;
@@ -48,7 +50,7 @@ export function createPanelStore(deps) {
   function ensure(botId) {
     let s = sessions.get(botId);
     if (!s) {
-      s = Object.assign(newSession(botId), { ui: null, listeners: new Set(), queue: [], fetching: null, again: false, loadError: null, promptsShown: new Set(), seenExecution: undefined });
+      s = Object.assign(newSession(botId), { ui: null, listeners: new Set(), queue: [], fetching: null, again: false, retries: 0, loadError: null, promptsShown: new Set(), seenExecution: undefined });
       sessions.set(botId, s);
       bindUi(s);
       notifyList();
@@ -104,7 +106,15 @@ export function createPanelStore(deps) {
         } while (s.again && loops < MAX_RESYNC_LOOPS);
         processPrompts(s);
         // O painel não assentou em 5 fotos seguidas: tenta mais uma vez daqui a pouco, sem erro na tela.
-        if (s.again) later(() => { if (!s.fetching && sessions.get(s.botId) === s) load(s); }, RETRY_LOAD_MS);
+        if (!s.again) s.retries = 0;
+        else if (s.retries >= MAX_RETRIES) {
+          s.retries = 0;
+          s.loadError = new Error('O painel não estabilizou. Tente carregar de novo.');
+          notify(s, new Set(['*']));
+        } else {
+          s.retries += 1;
+          later(() => { if (!s.fetching && sessions.get(s.botId) === s) load(s); }, RETRY_LOAD_MS * Math.min(s.retries, MAX_RETRY_BACKOFF));
+        }
       } catch (err) {
         s.loadError = err;
         logError(`Falha ao carregar o painel (${safeError(err)})`);
@@ -288,6 +298,13 @@ export function createPanelStore(deps) {
     isOpen: (botId) => sessions.has(botId),
     watch(botId, fn) {
       const s = ensure(botId);
+      s.listeners.add(fn);
+      return () => s.listeners.delete(fn);
+    },
+    // Só observa sessão que já existe: não recria uma aba que acabou de ser fechada.
+    watchExisting(botId, fn) {
+      const s = sessions.get(botId);
+      if (!s) return () => {};
       s.listeners.add(fn);
       return () => s.listeners.delete(fn);
     },

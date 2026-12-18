@@ -1,7 +1,7 @@
 // Testes do núcleo do store de painéis com dependências falsas. Rodar: node --test app/tests/web
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPanelStore, QUEUE_MAX, MAX_RESYNC_LOOPS } from '../../web/js/panels-core.js';
+import { createPanelStore, QUEUE_MAX, MAX_RESYNC_LOOPS, MAX_RETRIES } from '../../web/js/panels-core.js';
 
 const UI = { widgets: [{ id: 'fila', type: 'table', key: 'k', columns: [{ id: 'k' }] }] };
 const snap = (over = {}) => ({ bot_id: 'b', execution_id: 1, seq: 5, session: 'running', state: 'running', status: { message: '', current: '' }, values: {}, tables: { fila: { rows: [{ k: '1' }] } }, log: [], results: [], prompts: [], limits: [], ...over });
@@ -192,4 +192,31 @@ test('evento de sessão adotada e não carregada é ignorado até abrir', async 
   store.handleEvent({ bot_id: 'b', execution_id: 1, seq_from: 1, seq_to: 1, ops: [] });
   await flush();
   assert.equal(n, 0);
+});
+
+test('retentativas agendadas têm teto: depois de MAX_RETRIES vira erro de carga', async () => {
+  const api = { panel: async () => { await Promise.resolve(); store.handleEvent({ bot_id: 'b', execution_id: 1, seq_from: 999, seq_to: 999, ops: [] }); return snap(); } };
+  const { store, calls } = setup({ api });
+  const s = store.open('b');
+  await s.fetching;
+  let rounds = 0;
+  while (s.loadError === null && rounds < MAX_RETRIES + 5) {
+    const retry = calls.filter((c) => typeof c === 'function').pop();
+    calls.length = 0;
+    retry();
+    await s.fetching;
+    rounds += 1;
+  }
+  assert.ok(s.loadError, 'desistiu com erro');
+  assert.ok(rounds <= MAX_RETRIES + 1);
+});
+
+test('watchExisting não recria sessão fechada', async () => {
+  const { store } = setup({ api: { panel: async () => snap({ session: 'ended' }), closePanel: async () => {}, botAction: async () => {} } });
+  store.open('b');
+  await store.get('b').fetching;
+  await store.close('b');
+  const off = store.watchExisting('b', () => {});
+  assert.equal(store.isOpen('b'), false);
+  off();
 });
