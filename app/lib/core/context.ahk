@@ -31,6 +31,7 @@ class AppContext {
         this.catalog := Catalog(this.cfg)
         this.runner := Runner(this.cfg, this.store, this.pub, (id) => this.catalog.Lookup(id))
         this.runner.Logf := (t) => this.Log(t)
+        this.cmdPending := Map()  ; botId -> {execId, id}: acao do operador esperando ACK (uma por bot)
         this.panelSend := (botId, cmd, args) => this.SendToBot(botId, cmd, args)   ; nunca bloqueia; false se a fila encheu
         this.panelKill := (botId) => this.runner.ForceStop(botId)
         this.runner.ConfigFor := (botId) => this.configFor(botId)
@@ -52,6 +53,8 @@ class AppContext {
         try {
             this.runner.Send(botId, cmd, "", args)
             return true
+        } catch as e {
+            this.Log("painel: comando " cmd " não enviado (" (e is RunnerError ? e.kind : "erro") ")")
         }
         return false
     }
@@ -88,8 +91,8 @@ class AppContext {
     Shutdown() {
         this.chains.Close()
         this.runner.StopAll()
-        if !WaitFor(() => this.runner.runs.Count = 0, 8000)
-            this.Log("encerramento: " this.runner.runs.Count " execução(ões) ainda ativa(s) após 8 s")
+        if !WaitFor(() => this.runner.runs.Count = 0, Runner.ShutdownGraceMs + Runner.StopGraceMs + 2000)
+            this.Log("encerramento: " this.runner.runs.Count " execução(ões) ainda ativa(s) no prazo")
         this.store.Close()
     }
 }

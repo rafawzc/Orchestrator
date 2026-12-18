@@ -37,7 +37,8 @@ class Proc {
         si := Buffer(104, 0)
         NumPut("UInt", 104, si, 0)
         NumPut("UInt", Proc.STARTF_USESTDHANDLES, si, 60)
-        NumPut("Ptr", IsObject(inPipe) ? inPipe[2] : 0, si, 80)  ; hStdInput (0 = NUL)
+        hNul := IsObject(inPipe) ? 0 : Proc.OpenNul()  ; bot de protocolo 1: stdin e o dispositivo NUL
+        NumPut("Ptr", IsObject(inPipe) ? inPipe[2] : hNul, si, 80)  ; hStdInput
         NumPut("Ptr", outPipe[2], si, 88)
         NumPut("Ptr", outPipe[2], si, 96)
         pi := Buffer(24, 0)
@@ -52,6 +53,8 @@ class Proc {
         DllCall("CloseHandle", "ptr", outPipe[2])  ; sem a ponta de escrita aqui, o fim do processo vira EOF
         if IsObject(inPipe)
             DllCall("CloseHandle", "ptr", inPipe[2])
+        if hNul
+            DllCall("CloseHandle", "ptr", hNul)
         if !ok {
             Proc.CloseAll(outPipe, 1)
             if IsObject(inPipe)
@@ -72,6 +75,15 @@ class Proc {
             throw Error("não foi possível retomar o processo")
         }
         return p
+    }
+
+    ; Abre "NUL" para leitura, herdavel. Devolve 0 se nao conseguir (o filho fica sem stdin valido, como antes).
+    static OpenNul() {
+        sa := Buffer(24, 0)
+        NumPut("UInt", 24, sa, 0)
+        NumPut("Int", 1, sa, 16)
+        h := DllCall("CreateFileW", "wstr", "NUL", "uint", 0x80000000, "uint", 3, "ptr", sa, "uint", 3, "uint", 0, "ptr", 0, "ptr")
+        return h = -1 ? 0 : h
     }
 
     ; Pipe anonimo [ponta do host, ponta do filho]. A ponta do host nao e herdavel; a de escrita do host

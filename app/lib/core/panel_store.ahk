@@ -197,8 +197,9 @@ class PanelStore {
     }
 
     ; O comando nao vai mais ser esperado (tempo esgotado): descarta o registro do ACK.
-    CancelAck(botId, id) {
-        if this.panels.Has(botId)
+    ; execId evita apagar o registro de outra execucao (os ids de comando recomecam a cada execucao).
+    CancelAck(botId, id, execId := "") {
+        if (this.panels.Has(botId) && (execId = "" || this.panels[botId].execId = execId))
             this.panels[botId].acks.Delete(id)
     }
 

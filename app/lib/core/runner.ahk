@@ -241,8 +241,19 @@ class Runner {
         r := this.runs[botId]
         r.stopReq := true
         r.graceAt := 0
+        this.LogRun(r.exec, "WARN", "Encerramento forçado")
         return !!r.proc.Kill()
     }
+
+    ; Cancela um comando ainda nao escrito no pipe (execId confere que e a mesma execucao). Devolve true se saiu da fila.
+    CancelQueued(botId, id, execId) {
+        if (!this.runs.Has(botId) || this.runs[botId].exec["id"] != execId)
+            return false
+        return this.sender.Cancel(this.runs[botId], id)
+    }
+
+    ; Execucao em andamento do bot ("" se nao ha).
+    ExecId(botId) => this.runs.Has(botId) ? this.runs[botId].exec["id"] : ""
 
     ; Envia um comando ao stdin do bot. Devolve o id; lanca RunnerError (ver RunnerSend).
     Send(botId, cmd, name, args) {
@@ -432,6 +443,7 @@ class Runner {
             if IsObject(this.panels)
                 try this.panels.End(r.bot["id"], r.exec["id"], e.Get("status", ""))
             this.runs.Delete(r.bot["id"])
+            this.sender.Wipe(r)
             try r.proc.Close()
             for cb in r.onFinish {
                 try cb(e)

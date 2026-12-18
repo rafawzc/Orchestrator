@@ -27,7 +27,7 @@ class Handoff {
 
     ; Diz se um nome de arquivo pode ser aceito (sem caminhos nem caracteres estranhos).
     static SafeName(name) {
-        if (Type(name) != "String" || !RegExMatch(name, "^[\p{L}\p{N} ._()\-]{1,120}$"))
+        if (Type(name) != "String" || !RegExMatch(name, "^[\p{L}\p{N} ._()\-]{1,120}\z"))
             return false
         if (SubStr(name, 1, 1) = "." || SubStr(name, -1) = "." || SubStr(name, -1) = " ")
             return false

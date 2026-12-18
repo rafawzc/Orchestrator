@@ -242,6 +242,15 @@ Corpo `{"name":"iniciar","args":{"data":"2026-12-18"}}`. Assíncrona: responde q
 | 503 | fila de saída cheia ou orquestrador encerrando |
 | 504 | sem ACK em 10 s (o comando pode ter sido entregue) |
 
+Regras da rota:
+- **Uma ação do operador por vez por bot**: enquanto a anterior espera o ACK, a seguinte recebe 409 "Comando
+  anterior ainda pendente." (`<w>.preview` não tem efeito colateral e fica de fora).
+- **504 = resultado desconhecido**: se nenhum byte do comando saiu pelo pipe, o host o tira da fila (não roda depois);
+  se já saiu (ao menos em parte), o bot pode tê-lo executado. A UI não deve repetir sem olhar o painel.
+- **Dois limites de tamanho**: o corpo da requisição é limitado em *caracteres* (61 440) e a linha do stdin em *bytes*
+  (60 KB depois de serializada em UTF-8); a ponte recusa com 413 mensagens de `/commands` acima de 256 KB sem analisar o JSON.
+- **`when` é conferido contra o último status conhecido** e é best-effort: o ACK do bot é a palavra final.
+
 ### 5.2 `GET /api/bots/{id}/panel` e `DELETE /api/bots/{id}/panel`
 `GET` → 200 com a foto completa (404 se não há painel):
 ```json
@@ -397,6 +406,8 @@ O painel some ao fechar a aba (`DELETE`), ao reiniciar o orquestrador e com 24 h
 - **Heartbeat**: o SDK v2 manda `ORCH_HEARTBEAT` a cada 30 s pelo mesmo timer do stdin (timers rodam durante
   `Sleep`). A tolerância atual (180 s) continua gerando alerta: com o SDK v2 a falta de sinal quer dizer bot travado.
 - `ORCH_DONE` de bot com `ui` encerra a sessão (o processo sai sozinho); não existe `close_on_done`.
+- **Ao fechar o orquestrador** o host manda `shutdown` (`reason:"encerrando"`) a todos os bots de protocolo 2 e espera
+  até 5 s + 3 s (caminho de força) + 2 s de folga; depois fecha os dados e sai (o Job Object mata o que sobrar).
 - Vários bots podem ter abas abertas ao mesmo tempo; continua valendo uma execução por bot.
 - As abas ficam **dentro da página Bots**, como guias de navegador: a primeira guia é fixa ("Bots",
   a lista de cards, não fecha); cada sessão aberta vira uma guia com nome do bot, ponto de estado e

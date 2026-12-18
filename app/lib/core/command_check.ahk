@@ -25,8 +25,16 @@ class CommandCheck {
         return ""
     }
 
+    static IsEditorSuffix(suffix) {
+        for s in CommandCheck.EditorSuffixes {
+            if (s == suffix)  ; case-sensitive: so o id canonico em minusculas vale
+                return true
+        }
+        return false
+    }
+
     static EditorAction(w, suffix) {
-        if !Router.Has(CommandCheck.EditorSuffixes, suffix)
+        if !CommandCheck.IsEditorSuffix(suffix)
             return ""
         maxLen := w.Get("max_length", 5000)
         id := CommandCheck.TextField("preset_id", CommandCheck.MaxPresetId, suffix != "save")
@@ -58,7 +66,7 @@ class CommandCheck {
             known[f["id"]] := f
         for k, _ in args {
             if !known.Has(k)
-                details.Push(Map("field", String(k), "message", "Campo desconhecido."))
+                details.Push(Map("field", CommandCheck.SafeKey(k), "message", "Campo desconhecido."))
         }
         if (details.Length > 0)
             return Map("args", out, "details", details)
@@ -72,6 +80,9 @@ class CommandCheck {
         }
         return Map("args", out, "details", details)
     }
+
+    ; Nome de campo desconhecido vem do corpo da requisicao: limita e troca o que nao e de id.
+    static SafeKey(k) => RegExReplace(SubStr(String(k), 1, 40), "[^A-Za-z0-9_.-]", "_")
 
     static Truthy(v) => Type(v) = "ComValue" ? v == JSON.true : !!v
 
@@ -147,7 +158,7 @@ class CommandCheck {
     }
 
     static DateField(f, v, &clean) {
-        if (Type(v) != "String" || !RegExMatch(v, "^(\d{4})-(\d{2})-(\d{2})$", &m) || !IsTime(m[1] m[2] m[3] "000000"))
+        if (Type(v) != "String" || !RegExMatch(v, "^(\d{4})-(\d{2})-(\d{2})\z", &m) || !IsTime(m[1] m[2] m[3] "000000"))
             return "Data inválida (use AAAA-MM-DD)."
         today := FormatTime(A_Now, "yyyy-MM-dd")
         lo := f.Get("min_date", "")

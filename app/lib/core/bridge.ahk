@@ -15,6 +15,7 @@
 class Bridge {
     static LogFlushMs := 300
     static MaxLogsPerMessage := 200
+    static MaxCommandMessageChars := 262144  ; POST /commands: ate 60 KB de comando mais o envelope
     static MaxMessageChars := 16 * 1024 * 1024  ; mensagens maiores nem sao analisadas
 
     __New(router := "", post := 0) {
@@ -43,6 +44,10 @@ class Bridge {
             this.Reject(text, "Mensagem grande demais.")
             return
         }
+        if (StrLen(text) > Bridge.MaxCommandMessageChars && RegExMatch(text, '"path"\s*:\s*"/api/bots/[^"/]{1,200}/commands"')) {
+            this.Reject(text, "Comando grande demais.", 413)  ; antes de analisar o JSON
+            return
+        }
         try {
             if (SubStr(LTrim(text), 1, 1) = '"')  ; a pagina postou um texto JSON em vez de um objeto
                 text := JSON.parse("[" text "]")[1]
@@ -62,9 +67,9 @@ class Bridge {
     }
 
     ; Mensagem inaproveitavel: se o id der para extrair, a pagina recebe 400 em vez de esperar o tempo limite.
-    Reject(text, message) {
+    Reject(text, message, status := 400) {
         if RegExMatch(SubStr(text, 1, 4096), '"id"\s*:\s*(-?\d{1,15})\b', &m)
-            this.Reply(Integer(m[1]), Router.Err(400, message))
+            this.Reply(Integer(m[1]), Router.Err(status, message))
     }
 
     Reply(id, res) {

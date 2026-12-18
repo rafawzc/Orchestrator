@@ -1,6 +1,6 @@
 #Requires AutoHotkey v2.0
 #Include "%A_LineFile%\..\testlib.ahk"
-#Include "%A_LineFile%\..\test_router.ahk"
+#Include "%A_LineFile%\..\test_bridge.ahk"
 #Include "%A_LineFile%\..\..\lib\core\command_check.ahk"
 ; Passo 2 do painel: canal stdin dos bots de protocolo 2 e POST /api/bots/{id}/commands.
 ; Os bots de teste ficam em tests\fixtures (echo_bot.ahk le o stdin e responde ORCH_ACK).
@@ -13,6 +13,9 @@ Test("comandos: bot que nao le o stdin nao trava o host e a fila enche (503)", C
 Test("comandos: escrita parcial e concluida pelo Pump", CommandsPartialDrain)
 Test("comandos: parar envia shutdown e so forca depois da espera", CommandsShutdown)
 Test("comandos: panelSend entrega ao stdin e protocolo 1 nao tem canal", CommandsPanelSendAndProtocol1)
+Test("comandos: uma acao pendente por bot, 504 tira da fila o que nao saiu e ids de outra execucao nao valem", CommandsPendingAndCancel)
+Test("comandos: nomes e datas com quebra de linha final, campo desconhecido longo e sufixo em maiusculas", CommandsStrictInput)
+Test("comandos: bridge recusa comando enorme antes de analisar e protocolo 1 recebe stdin NUL", CommandsBridgeAndNul)
 Test("comandos: dado do comando nao vai para logs e o comando zera a ociosidade", CommandsPrivacyAndTouch)
 
 CmdBotJson() => '{"id":"eco","name":"Eco","entry":"bot.ahk","type":"ahk","ui":{"idle_timeout_minutes":30,'
@@ -26,7 +29,7 @@ CmdBotJson() => '{"id":"eco","name":"Eco","entry":"bot.ahk","type":"ahk","ui":{"
     . '{"id":"parar","label":"Parar","when":["running"]},{"id":"nota","label":"Nota","fields":[{"id":"texto","type":"textarea","label":"T","max_length":20000}]}],'
     . '"toolbar":["parar"],"widgets":[{"id":"estado","type":"status"},{"id":"msg","type":"message_editor","label":"Mensagem","max_length":100}]}}'
 
-class CmdEnv extends RouterEnv {
+class CmdEnv extends BridgeEnv {
     ; Copia a fixture como bot.ahk e liga o bot (variaveis TEST_* valem so para este processo filho).
     AddFixture(id, fixture := "echo_bot.ahk", json := "") {
         src := FileRead(A_LineFile "\..\fixtures\" fixture, "UTF-8")
@@ -45,9 +48,14 @@ class CmdEnv extends RouterEnv {
         return this.Call("POST", "/api/bots/" id "/commands", "", body)
     }
 
+    ; O bot grava received.txt enquanto o teste le: em conflito de acesso (erro 32) tenta de novo.
     Received(id) {
         f := this.root "\bots\" id "\received.txt"
-        return FileExist(f) ? FileRead(f, "UTF-8") : ""
+        loop 20 {
+            try return FileExist(f) ? FileRead(f, "UTF-8") : ""
+            Sleep(25)
+        }
+        return ""
     }
 }
 
@@ -286,5 +294,87 @@ CommandsPrivacyAndTouch() {
     AssertNotContains(all, secret)
     AssertNotContains(all, "Maria")
     AssertNotContains(all, "2026-12-18")
+    env.Close()
+}
+
+CommandsPendingAndCancel() {
+    env := CmdEnv()
+    env.AddFixture("eco")
+    EnvSet("TEST_NOACK", "1")
+    AssertTrue(env.StartBot("eco"))
+    EnvSet("TEST_NOACK", "")
+    old := CommandRoutes.AckTimeoutMs
+    CommandRoutes.AckTimeoutMs := 1500
+    box := { res: "" }
+    env.router.Handle(Map("method", "POST", "path", "/api/bots/eco/commands", "body", Map("name", "iniciar", "args", Map("data", "2026-12-18"))), (r) => box.res := r)
+    second := env.Cmd("eco", "nota", Map("texto", "a"))
+    AssertEq(second["status"], 409, "segunda acao enquanto a primeira espera o ACK")
+    AssertContains(second["body"]["error"], "pendente")
+    AssertEq(env.Cmd("eco", "msg.preview", Map("text", "oi"))["status"], 504, "previa nao e bloqueada (e, sem ACK, expira)")
+    AssertTrue(WaitFor(() => IsObject(box.res), 8000))
+    CommandRoutes.AckTimeoutMs := old
+    AssertEq(box.res["status"], 504)
+    AssertContains(box.res["body"]["error"], "executado", "ja saiu pelo pipe: resultado desconhecido")
+    AssertFalse(env.ctx.cmdPending.Has("eco"), "pendencia liberada")
+    env.ctx.runner.Stop("eco")
+    WaitFor(() => !env.ctx.runner.runs.Has("eco"), 15000)
+    ; fila: so cancela o que nao teve nenhum byte escrito
+    env.AddFixture("mudo", "deaf_bot.ahk")
+    AssertTrue(env.StartBot("mudo"))
+    execId := env.ctx.runner.ExecId("mudo")
+    ids := []
+    loop 20 {
+        try ids.Push(env.ctx.runner.Send("mudo", "action", "msg.preview", Map("text", RepChar("x", 40000))))
+        catch
+            break
+    }
+    q := env.ctx.runner.runs["mudo"].outq
+    before := q.Length
+    AssertTrue(before >= 2 && q[1].off > 0, "cabeca da fila parcialmente escrita")
+    AssertFalse(env.ctx.runner.CancelQueued("mudo", q[1].id, execId), "ja saiu em parte")
+    AssertFalse(env.ctx.runner.CancelQueued("mudo", ids[ids.Length], execId + 1), "outra execucao")
+    last := q[q.Length]
+    bytes := env.ctx.runner.runs["mudo"].outBytes
+    AssertTrue(env.ctx.runner.CancelQueued("mudo", last.id, execId), "nada escrito: sai da fila")
+    AssertEq(q.Length, before - 1)
+    AssertEq(env.ctx.runner.runs["mudo"].outBytes, bytes - last.len)
+    AssertEq(NumGet(last.buf, 0, "UChar"), 0, "buffer zerado")
+    ; CancelAck com execucao diferente nao apaga
+    env.ctx.panels.ExpectAck("mudo", 77, (a) => 0)
+    env.ctx.panels.CancelAck("mudo", 77, execId + 1)
+    AssertTrue(env.ctx.panels.panels["mudo"].acks.Has(77))
+    env.ctx.panels.CancelAck("mudo", 77, execId)
+    AssertFalse(env.ctx.panels.panels["mudo"].acks.Has(77))
+    env.Close()
+}
+
+CommandsStrictInput() {
+    ui := PanelSchema.Check(JSON.parse(CmdBotJson(), true))["ui"]
+    AssertFalse(Handoff.SafeName("plano.xlsx`n"), "quebra de linha final")
+    it := CommandCheck.Find(ui, "iniciar")
+    AssertTrue(CommandCheck.Args(it, Map("data", "2026-12-18`n"), "")["details"].Length > 0, "data com quebra de linha")
+    res := CommandCheck.Args(it, Map(RepChar("k", 100) "<b>", 1), "")
+    field := res["details"][1]["field"]
+    AssertTrue(StrLen(field) <= 40 && !InStr(field, "<"), "campo desconhecido truncado e limpo")
+    AssertEq(CommandCheck.Find(ui, "msg.SAVE"), "", "sufixo em maiusculas")
+    AssertEq(CommandCheck.Find(ui, "MSG.save"), "", "id do widget em maiusculas")
+}
+
+CommandsBridgeAndNul() {
+    env := BridgeEnv()
+    env.AddBot("eco", "Sleep(10)", StrReplace(CmdBotJson(), '"id":"eco"', '"id":"eco"'))
+    big := RepChar("x", 300000)
+    env.bridge.OnRaw('{"kind":"req","id":9,"method":"POST","path":"/api/bots/eco/commands","body":{"name":"nota","args":{"texto":"' big '"}}}')
+    Critical "Off"  ; OnRaw liga Critical; sem isso os timers do Pump nao rodam neste teste
+    AssertEq(env.sent[1]["id"], 9)
+    AssertEq(env.sent[1]["status"], 413)
+    env.AddBot("nulo", 'FileAppend(FileOpen("*", "r").AtEOF ? "ORCH_LOG INFO stdin-eof" : "ORCH_LOG INFO stdin-dados", "*", "UTF-8-RAW")')
+    env.ctx.runner.Start("nulo")
+    AssertTrue(WaitFor(() => !env.ctx.runner.runs.Has("nulo"), 15000), "bot sem stdin terminou")
+    txt := ""
+    WaitFor(() => env.ctx.store.Logs(Map("bot", "nulo", "limit", 50)).Length >= 3, 3000)
+    for l in env.ctx.store.Logs(Map("bot", "nulo", "limit", 50))
+        txt .= l["message"] "`n"
+    AssertContains(txt, "stdin-eof", "stdin NUL: fim de arquivo imediato")
     env.Close()
 }
