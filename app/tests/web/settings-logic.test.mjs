@@ -49,28 +49,40 @@ test('confirm_on só vale com o valor igual e campo habilitado', () => {
   assert.deepEqual(confirmMessages(FIELDS, { modo: 'rascunho' }), []);
 });
 
-test('validação: obrigatório, inteiro, limites, tamanho, enum', () => {
-  const bad = validateSettings(FIELDS, { cc: 'x'.repeat(21), modo: 'xx', delay_min: '' }, {});
+test('validação: inteiro, limites, tamanho, enum', () => {
+  const bad = validateSettings(FIELDS, { cc: 'x'.repeat(21), modo: 'xx', delay_min: 'abc' }, {});
   const by = Object.fromEntries(bad.map((e) => [e.field, e.message]));
   assert.match(by.cc, /20/);
   assert.ok(by.modo);
   assert.ok(by.delay_min);
-  assert.ok(by.senha);
   assert.ok(validateSettings(FIELDS, { modo: 'real', delay_min: '2.5' }, { senha: { hasValue: true } }).some((e) => e.field === 'delay_min'));
   assert.ok(validateSettings(FIELDS, { modo: 'real', delay_min: '99' }, { senha: { hasValue: true } }).some((e) => e.field === 'delay_min'));
   assert.deepEqual(validateSettings(FIELDS, { modo: 'real', delay_min: '10' }, { senha: { hasValue: true } }), []);
 });
 
-test('segredo obrigatório: apagar sem digitar novo é erro; texto novo resolve', () => {
+test('required não bloqueia o salvar: vazio é aceito (vale só para iniciar)', () => {
+  assert.deepEqual(validateSettings(FIELDS, { modo: 'real', delay_min: '' }, {}), []);
+  const fields = [{ id: 'u', type: 'text', label: 'Usuário', required: true }, { id: 'obs', type: 'textarea', label: 'Obs', required: true }];
+  assert.deepEqual(validateSettings(fields, { u: '', obs: '' }, {}), []);
+});
+
+test('segredo obrigatório: apagar é aceito; limite de tamanho continua', () => {
   const v = { modo: 'real', delay_min: 5 };
-  assert.ok(validateSettings(FIELDS, v, { senha: { hasValue: true, clear: true } }).some((e) => e.field === 'senha'));
+  assert.deepEqual(validateSettings(FIELDS, v, { senha: { hasValue: true, clear: true } }), []);
   assert.deepEqual(validateSettings(FIELDS, v, { senha: { hasValue: true, clear: true, text: 'x' } }), []);
+  assert.equal(validateSettings(FIELDS, v, { senha: { text: 'x'.repeat(300) } }).length, 1);
+});
+
+test('payload com required vazio: segredo apagado vai como {clear:true}; texto vazio fica de fora', () => {
+  const fields = [{ id: 'u', type: 'text', label: 'U', required: true }, { id: 's', type: 'secret', label: 'S', required: true }];
+  const p = buildPayload(fields, { u: '' }, { s: { hasValue: true, clear: true } });
+  assert.deepEqual(p, { values: { s: { clear: true } } });
 });
 
 test('campo desabilitado não é validado', () => {
   const fields = [{ id: 'a', type: 'text', label: 'A' }, { id: 'b', type: 'text', label: 'B', required: true, enabled_if: { field: 'a', equals: 'sim' } }];
   assert.deepEqual(validateSettings(fields, { a: 'nao' }, {}), []);
-  assert.equal(validateSettings(fields, { a: 'sim' }, {}).length, 1);
+  assert.equal(validateSettings(fields, { a: 'sim', b: 'x'.repeat(500) }, {}).length, 1);
 });
 
 test('groupFields: grupos na ordem, soltos em "Geral" no fim', () => {

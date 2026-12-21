@@ -152,16 +152,13 @@ class BotConfig {
         if (IsObject(v) && Type(v) != "ComValue")
             return BotConfig.Detail(plan, id, "Valor inválido.")
         blank := BotConfig.IsBlank(v)
+        ; required = obrigatorio para INICIAR (BotConfig.Missing), nao para salvar: vazio e sempre aceito.
         if (blank && (kind = "text" || kind = "textarea") && body.Has(id)) {
-            if BotConfig.IsRequired(f)
-                return BotConfig.Detail(plan, id, "Campo obrigatório.")
             plan["values"][id] := ""
             return
         }
-        if (blank && f.Has("default"))
+        if blank
             return
-        if (blank && kind = "checkbox")
-            return BotConfig.IsRequired(f) ? BotConfig.Detail(plan, id, "Campo obrigatório.") : ""
         msg := CommandCheck.Field(f, v, "", &clean)
         if (msg != "")
             BotConfig.Detail(plan, id, msg)
@@ -181,9 +178,6 @@ class BotConfig {
             if (op != "keep")
                 plan["secrets"][id] := Map("op", op, "text", op = "set" ? v : "")
         }
-        has := op = "set" || (op = "keep" && BotConfig.HasSecret(saved, id))
-        if (enabled && BotConfig.IsRequired(f) && !has)
-            BotConfig.Detail(plan, id, "Campo obrigatório.")
     }
 
     ; "set", "clear", "keep" ou "" (invalido; o detalhe ja foi registrado).

@@ -91,11 +91,9 @@ function checkValue(def, v) {
 }
 
 function checkSecret(def, secret) {
-  const state = secret || {};
-  const text = state.text || '';
-  if (text.length > (def.max_length || DEFAULT_SECRET_MAX)) return `"${def.label}" passa de ${def.max_length || DEFAULT_SECRET_MAX} caracteres.`;
-  const willHave = Boolean(text) || (Boolean(state.hasValue) && !state.clear);
-  return def.required && !willHave ? `Preencha "${def.label}".` : '';
+  const text = (secret || {}).text || '';
+  const max = def.max_length || DEFAULT_SECRET_MAX;
+  return text.length > max ? `"${def.label}" passa de ${max} caracteres.` : '';
 }
 
 // Devolve [{ field, message }]. Campos desabilitados (enabled_if) não são validados.
@@ -111,7 +109,7 @@ export function validateSettings(fields, values, secrets) {
 
 function checkField(def, raw) {
   const v = typed(def, raw);
-  if (v === undefined) return def.required ? `Preencha "${def.label}".` : '';
+  if (v === undefined) return ''; // vazio: `required` só trava o Iniciar (config_missing), não o salvar
   return checkValue(def, v);
 }
 
