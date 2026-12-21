@@ -207,7 +207,7 @@ Limites de memória por painel (seção 7) valem por cima de `max_rows`/`max_lin
 |-------|-------|
 | `id`, `label`, `help?` | regras gerais |
 | `type` | `text`, `textarea`, `number`, `select`, `checkbox`, `date`, `secret` (só em `settings`), `file` (só em ações, no máximo 1 por ação) |
-| `required` | booleano, padrão `false` |
+| `required` | booleano, padrão `false`. Em `settings` significa **obrigatório para iniciar o bot**, não para salvar: salvar com o campo vazio (ou apagar um `secret`) é aceito e o campo passa a constar em `missing`/`config_missing`, o que bloqueia o início (422) e reabre as configurações destacando o pendente. Em ações (`commands`) continua obrigatório para enviar |
 | `default` | do tipo do campo. `date` aceita `"today"`. `secret` não tem `default` |
 | `max_length` | `text` 1–2000 (padrão 200); `textarea` 1–20000 (padrão 5000); `secret` 1–500 (padrão 200) |
 | `rows` | só `textarea`, 2–20 |
@@ -218,7 +218,7 @@ Limites de memória por painel (seção 7) valem por cima de `max_rows`/`max_lin
 | `confirm_on` | só `settings`: `{"equals": valor, "message": "..."}`. A UI pede confirmação ao salvar com esse valor (ex.: ligar envio automático) |
 | `enabled_if` | `{"field": id, "equals": valor}`: o campo fica desabilitado (e é enviado com o `default`) quando a condição não vale |
 
-Validação no host (rotas `commands` e `config`): tipo, `required`, limites, `options`, datas `AAAA-MM-DD`.
+Validação no host (rotas `commands` e `config`): tipo, limites, `options`, datas `AAAA-MM-DD`.
 Não existe `pattern` de regex no esquema (regex vinda de arquivo de terceiro é risco de travamento).
 
 Campo `file`: a UI envia o arquivo pela rota existente `POST /api/handoff/{bot}/upload` (limite de 10 MB,
@@ -287,8 +287,8 @@ de onde a UI monta o formulário (`GET /api/bots` não traz o esquema de setting
 
 `PUT` corpo `{"values":{...}}`:
 - O PUT **substitui tudo**: campo comum ausente → volta ao `default`. Texto vazio explícito (`""`) em `text`/`textarea`
-  não obrigatório vale como vazio; em campo `required` é erro.
-- `secret`: texto não vazio = novo valor; ausente ou `""` = mantém; `{"clear":true}` = apaga (recusado se o campo é `required`).
+  vale como vazio, inclusive em campo `required`.
+- `secret`: texto não vazio = novo valor; ausente ou `""` = mantém; `{"clear":true}` = apaga (aceito também em `required`).
 - Campo desabilitado por `enabled_if`: não é validado, volta ao `default` e é enviado ao bot com o `default`. Segredo
   desabilitado continua guardado, mas o bot recebe `""` enquanto estiver desabilitado.
 - Fluxo: valida pelo esquema → se o bot está rodando, envia `cmd:"config"` e espera o ACK (10 s) → só então grava.

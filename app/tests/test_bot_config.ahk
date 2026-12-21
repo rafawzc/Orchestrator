@@ -123,19 +123,14 @@ ConfigValidation() {
     AssertFalse(off["values"].Has("pausa"))
     bad := [Map("atraso", 0), Map("atraso", 61), Map("atraso", 1.5), Map("atraso", "x"), Map("modo", "zzz"), Map("inicio", "2019-01-01"),
         Map("inicio", "ontem"), Map("cc", RepChar("x", 31)), Map("cc", "a`nb"), Map("obs", RepChar("x", 51)), Map("auto", "sim"),
-        Map("auto", 1, "pausa", 11), Map("cc", Map("a", 1)), Map("senha", RepChar("x", 21)), Map("senha", 5), Map("senha", Map("x", 1)),
-        Map("nome", "")]
+        Map("auto", 1, "pausa", 11), Map("cc", Map("a", 1)), Map("senha", RepChar("x", 21)), Map("senha", 5), Map("senha", Map("x", 1))]
     for extra in bad {
         body := Map("nome", "Ana", "senha", "abc")
         for k, v in extra
             body[k] := v
         AssertTrue(BotConfig.Plan(schema, saved, body)["details"].Length > 0, "invalido #" A_Index)
     }
-    miss := BotConfig.Plan(schema, saved, Map())
-    f := Map()
-    for d in miss["details"]
-        f[d["field"]] := true
-    AssertTrue(f.Has("nome") && f.Has("senha") && !f.Has("modo"), "obrigatorios sem padrao")
+    AssertEq(BotConfig.Plan(schema, saved, Map())["details"].Length, 0, "obrigatorios vazios nao bloqueiam o salvar")
     AssertEq(BotConfig.Unknown(schema, Map("nome", "a", "zzz", 1)), "zzz")
     ; texto vazio explicito vale (nao volta ao padrao); segredo ja salvo satisfaz required
     saved2 := Map("senha", Map("has_value", JSON.true, "store", "credman"))
@@ -143,8 +138,13 @@ ConfigValidation() {
     AssertEq(keep["details"].Length, 0)
     AssertEq(keep["values"]["cc"], "")
     AssertFalse(keep["secrets"].Has("senha"))
+    ; required = obrigatorio para INICIAR, nao para salvar: apagar/esvaziar e aceito
     clear := BotConfig.Plan(schema, saved2, Map("nome", "Ana", "senha", Map("clear", JSON.true)))
-    AssertTrue(clear["details"].Length > 0, "apagar segredo obrigatorio")
+    AssertEq(clear["details"].Length, 0, "apagar segredo obrigatorio e aceito")
+    AssertEq(clear["secrets"]["senha"]["op"], "clear")
+    blank := BotConfig.Plan(schema, saved2, Map("nome", "", "senha", Map("clear", JSON.true)))
+    AssertEq(blank["details"].Length, 0, "texto obrigatorio vazio e aceito")
+    AssertEq(blank["values"]["nome"], "")
     ; efetivos: padroes, data de hoje, enabled_if
     eff := BotConfig.Build(schema, Map("auto", 0, "pausa", 9), (id, on) => "")
     AssertEq(eff["modo"], "rascunho")
@@ -170,9 +170,11 @@ ConfigSecretsViaRoutes() {
     AssertEq(env.Call("PUT", "/api/bots/eco/config", "", Map("values", Map(), "x", 1))["status"], 400)
     AssertEq(env.Put("eco", Map("zzz", 1))["status"], 400, "campo desconhecido")
     res := env.Put("eco", Map("nome", "Ana"))
-    AssertEq(res["status"], 422)
-    AssertEq(CfgFields(res)["senha"], "Campo obrigatório.")
-    AssertEq(env.SavedFile("eco"), "", "422 nao grava")
+    AssertEq(res["status"], 200, "required vazio salva")
+    AssertEq(res["body"]["missing"].Length, 1)
+    AssertEq(res["body"]["missing"][1], "senha")
+    res := env.Put("eco", Map("nome", "Ana", "cc", Map("x", 1)))
+    AssertEq(res["status"], 422, "tipo invalido continua recusado")
     res := env.Put("eco", env.Full(Map("cc", "x@y.com", "atraso", 9)))
     AssertEq(res["status"], 200)
     AssertTrue(res["body"]["values"]["senha"]["has_value"] == JSON.true)
@@ -196,10 +198,16 @@ ConfigSecretsViaRoutes() {
     ; troca
     AssertEq(env.Put("eco", Map("nome", "Bia", "senha", "outra-9"))["status"], 200)
     AssertEq(env.cred.data["eco/senha"], "outra-9")
-    ; apagar um obrigatorio e recusado; nao-obrigatorio nao tem no esquema de teste, entao vale 422 e o segredo fica
+    ; apagar um obrigatorio e aceito: o segredo some e o bot passa a constar em missing (bloqueia so o iniciar)
     res := env.Put("eco", Map("nome", "Bia", "senha", Map("clear", JSON.true)))
-    AssertEq(res["status"], 422)
-    AssertEq(env.cred.data["eco/senha"], "outra-9")
+    AssertEq(res["status"], 200)
+    AssertFalse(env.cred.data.Has("eco/senha"), "segredo apagado do cofre")
+    AssertTrue(res["body"]["values"]["senha"]["has_value"] == JSON.false)
+    AssertEq(res["body"]["missing"][1], "senha")
+    ; texto obrigatorio esvaziado tambem salva e volta a constar em missing
+    res := env.Put("eco", Map("nome", "", "senha", "outra-9"))
+    AssertEq(res["status"], 200)
+    AssertEq(res["body"]["missing"][1], "nome")
     env.Close()
 }
 
