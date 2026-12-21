@@ -96,10 +96,22 @@ function buildSidebar() {
   paintTheme();
   const hideBtn = h('button', { class: 'btn btn-ghost', type: 'button', title: 'Os bots continuam rodando em segundo plano' }, icon('tray', 16), h('span', { text: 'Esconder na bandeja' }));
   hideBtn.addEventListener('click', () => attempt(() => api.hideWindow()));
+  const version = h('span', { class: 'brand-version', hidden: true });
+  on('system', (sys) => {
+    const v = sys && sys.version;
+    version.hidden = !v;
+    version.textContent = versionLabel(v);
+  });
   return h('aside', { class: 'sidebar' },
     h('div', { class: 'brand' }, h('img', { src: '/favicon.svg', alt: '', width: 32, height: 32 }),
-      h('div', { class: 'brand-text' }, h('strong', { text: 'Orchestrator' }), h('span', { text: 'centro de operações' }))),
+      h('div', { class: 'brand-text' }, h('strong', { text: 'Orchestrator' }), h('span', { text: 'centro de operações' }), version)),
     nav, h('div', { class: 'sidebar-foot' }, status, hideBtn, themeBtn));
+}
+
+// "dev" = pasta de desenvolvimento (sem arquivo VERSION de release).
+function versionLabel(v) {
+  if (!v) return '';
+  return v === 'dev' ? 'versão de desenvolvimento' : `versão ${v}`;
 }
 
 function paintBanner() {

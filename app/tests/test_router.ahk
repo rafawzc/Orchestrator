@@ -232,6 +232,9 @@ RouterSystem() {
     AssertTrue(b["ahk_found"] == JSON.true)
     AssertEq(b["ahk_version"], A_AhkVersion)
     AssertEq(b["webview2_version"], "1.2.3")
+    AssertEq(b["version"], "dev", "sem VERSION = pasta de desenvolvimento")
+    env.ctx.version := "3.1.0"
+    AssertEq(env.Call("GET", "/api/system")["body"]["version"], "3.1.0", "versão vem do VERSION da release")
     AssertTrue(b["memory_mb"] > 0)
     AssertEq(b["detail_retention_hours"], 24)
     for bad in [Map("hourly_cost", -1), Map("hourly_cost", 1000001), Map("hourly_cost", "10"), Map(), Map("outro", 1)]

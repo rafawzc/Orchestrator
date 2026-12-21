@@ -165,7 +165,7 @@ function botView(bot) {
   return { ...pub, protocol: bot.ui ? 2 : 1, ui: bot.ui || null, ui_error: null, has_settings: configMock.hasSettings(bot.id), config_missing: configMock.missing(bot.id), panel_open: panelMock.isOpen(bot.id), running: Boolean(cur), current: cur, last, last_beat: cur ? iso(Date.now() - 2000) : last ? last.finished_at : null, week: { runs: w.runs, success_rate: w.runs ? w.success / w.runs : 0, minutes: minutesOf(w), gain_mode: modeOf(w) } };
 }
 
-const systemInfo = () => ({ version: '2.0.0-ahk', started_at: iso(now0 - 3 * 3600000 - 14 * MINUTE), uptime_seconds: Math.round((Date.now() - now0) / 1000) + 3 * 3600 + 14 * 60, ahk_found: true, ahk_name: 'AutoHotkey64.exe', ahk_version: '2.0.19', ahk_installed: true, webview2_version: '131.0.2903.112', bots: bots.length, running: running.size, detail_retention_hours: 24, stats_days: 7, inbox_retention_days: 7, hourly_cost: hourlyCost, memory_mb: 48.3, persist_error: '', config_warning: '' });
+const systemInfo = () => ({ version: '3.1.0', started_at: iso(now0 - 3 * 3600000 - 14 * MINUTE), uptime_seconds: Math.round((Date.now() - now0) / 1000) + 3 * 3600 + 14 * 60, ahk_found: true, ahk_name: 'AutoHotkey64.exe', ahk_version: '2.0.19', ahk_installed: true, webview2_version: '131.0.2903.112', bots: bots.length, running: running.size, detail_retention_hours: 24, stats_days: 7, inbox_retention_days: 7, hourly_cost: hourlyCost, memory_mb: 48.3, persist_error: '', config_warning: '' });
 
 const handoffFiles = (folder, bot) => {
   const names = { inbox: ['lote-2024-11-18.zip', 'ficha-0412.pdf', 'ficha-0413.pdf'], outbox: ['resumo-diario.xlsx', 'divergencias.csv'], done: ['ficha-0409.pdf', 'ficha-0410.pdf', 'ficha-0411.pdf', 'lote-2024-11-17.zip'], error: ['ficha-0398.pdf'] }[folder];
