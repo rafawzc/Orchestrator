@@ -86,6 +86,10 @@ StartWebView(g, dataDir, root) {
         try s.IsGeneralAutofillEnabled := false
         s.IsZoomControlEnabled := false
         appWv.SetVirtualHostNameToFolderMapping("orchestrator.app", A_ScriptDir "\web", 1)
+        ; Logos dos bots (bot.json "logo"): so a pasta assets\logos, que fica so na maquina.
+        ; DENY_CORS (2): a pagina carrega as imagens em <img>, mas nao le os arquivos por fetch.
+        if DirExist(root "\assets\logos")
+            appWv.SetVirtualHostNameToFolderMapping("orchestrator.logos", root "\assets\logos", 2)
         appWv.add_WebMessageReceived(OnWebMessage)
         appWv.add_NavigationStarting(OnNavigationStarting)
         appWv.add_NewWindowRequested(OnNewWindow)

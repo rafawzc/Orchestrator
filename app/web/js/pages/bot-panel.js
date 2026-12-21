@@ -10,6 +10,7 @@ import * as panels from '../panels.js';
 import { effectiveState } from '../panel-logic.js';
 import { createWidget, actionButton, statePill } from '../panel-widgets.js';
 import { openResults } from '../panel-results.js';
+import { openGuide } from '../panel-guide.js';
 import { openBotSettings, configBlocksStart, startRejected } from '../settings-form.js';
 
 const PAINT_DELAY_MS = 120; // junta vários eventos (lotes de ~300 ms) num único repaint
@@ -62,6 +63,7 @@ function createView(bot) {
     const s = ctx.getSession();
     const live = panels.isLive(s);
     const buttons = [];
+    if (ui.guide) buttons.push(h('button', { class: 'btn', type: 'button', text: ui.guide.label || 'Como usar', onclick: () => openGuide(bot.name, ui.guide) }));
     if (current().has_settings) buttons.push(h('button', { class: 'btn', type: 'button', text: 'Configurações', onclick: () => openBotSettings(current(), reloadBots) }));
     if (ui.results && s.results.some((r) => r.truncated)) buttons.push(h('span', { class: 'tag tag-estimado', title: 'Algumas linhas passaram do limite e foram descartadas.', text: 'Resultado incompleto: limite atingido' }));
     if (ui.results && s.results.length) buttons.push(h('button', { class: 'btn', type: 'button', text: ui.results.label || 'Ver resultados', onclick: () => openResults(id, ui) }));

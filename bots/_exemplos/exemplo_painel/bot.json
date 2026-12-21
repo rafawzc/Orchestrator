@@ -7,6 +7,13 @@
   "minutes_per_item": 1,
   "ui": {
     "idle_timeout_minutes": 30,
+    "guide": {
+      "intro": "Exemplo de manual: explique em uma ou duas frases o que o bot faz e o que precisa antes de começar.",
+      "sections": [
+        {"title": "Antes de começar", "steps": ["Diga o que o operador precisa ter em mãos.", "Diga o que conferir em \"Configurações\"."]},
+        {"title": "Passo a passo", "steps": ["Clique em \"Iniciar sessão\".", "Clique em \"Iniciar\" e acompanhe o andamento."]}
+      ]
+    },
     "actions": [
       {"id": "iniciar", "label": "Iniciar", "style": "primary", "when": ["idle", "done", "error"],
        "fields": [

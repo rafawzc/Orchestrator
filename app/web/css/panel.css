@@ -101,3 +101,8 @@ textarea.input { min-height: 80px; resize: vertical; line-height: 1.45; }
 .secret-box { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .secret-box .input { flex: 1; min-width: 200px; }
 .card-pending { margin-top: 10px; }
+.guide { gap: 16px; }
+.guide-intro { color: var(--text); }
+.guide-section { display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.guide-section h3 { font: 600 14px var(--font-display); }
+.guide-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; line-height: 1.5; }

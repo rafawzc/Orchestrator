@@ -7,6 +7,7 @@ Test("discovery: ignora pastas _, . e *.backup; ordena por nome", DiscoverySkips
 Test("discovery: entrada por nome conhecido e pontuacao de .ahk", DiscoveryEntryScore)
 Test("discovery: bot.json, padroes e entrada fora da pasta", DiscoveryManifest)
 Test("discovery: ajustes de bot_settings.json sobrescrevem", DiscoverySettings)
+Test("discovery: logo do bot.json aceita so nome de arquivo de imagem", DiscoveryLogo)
 Test("config: padroes, valores invalidos e arquivo corrompido", ConfigDefaults)
 
 DiscoverySkips() {
@@ -56,6 +57,24 @@ DiscoveryManifest() {
     y := byId["y"]
     AssertEq(y["minutes_saved"], 2, "padrao do config")
     AssertTrue(InStr(y["entry"], "\y\bot.ahk"), "entry fora da pasta e recusado")
+}
+
+DiscoveryLogo() {
+    dir := TempDir("logo")
+    casos := Map("ok", '"whatsapp-logo.png"', "svg", '"Pix_1.SVG"', "sub", '"..\\x.png"', "barra", '"a/b.png"',
+        "ext", '"logo.exe"', "num", "5", "vazio", '""', "ponto", '".png"', "nl", '"a.png\n"')
+    for nome, valor in casos {
+        WriteText(dir "\" nome "\bot.json", '{"logo":' valor '}')
+        WriteText(dir "\" nome "\bot.ahk", "x := 1")
+    }
+    WriteText(dir "\sem\bot.ahk", "x := 1")
+    byId := Map()
+    for b in Discovery.Discover(dir, { minutesSaved: 1, timeoutSec: 1 })
+        byId[b["id"]] := b
+    AssertEq(byId["ok"]["logo"], "whatsapp-logo.png")
+    AssertEq(byId["svg"]["logo"], "Pix_1.SVG")
+    for nome in ["sub", "barra", "ext", "num", "vazio", "ponto", "nl", "sem"]
+        AssertEq(byId[nome]["logo"], "", "logo recusado: " nome)
 }
 
 DiscoverySettings() {

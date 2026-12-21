@@ -186,7 +186,7 @@ class PanelSchema {
 
     static Ui(u) {
         p := "ui"
-        PanelSchema.Obj(u, p, ["idle_timeout_minutes", "actions", "toolbar", "widgets", "sections", "results"])
+        PanelSchema.Obj(u, p, ["idle_timeout_minutes", "actions", "toolbar", "widgets", "sections", "results", "guide"])
         out := Map()
         out["idle_timeout_minutes"] := u.Has("idle_timeout_minutes") ? PanelSchema.Int(u["idle_timeout_minutes"], p ".idle_timeout_minutes", 5, 1440) : 120
         out["actions"] := PanelSchema.Actions(PanelSchema.Req(u, "actions", p), p ".actions")
@@ -197,6 +197,8 @@ class PanelSchema {
             out["sections"] := PanelSchema.Sections(u["sections"], p ".sections", PanelSchema.IdSet(out["widgets"]))
         if u.Has("results")
             out["results"] := PanelSchema.Results(u["results"], p ".results")
+        if u.Has("guide")
+            out["guide"] := PanelSchema.Guide(u["guide"], p ".guide")
         return out
     }
 
@@ -230,6 +232,27 @@ class PanelSchema {
         out := Map("label", "Ver resultados", "copy_header_default", Jsn.Bool(false))
         PanelSchema.Opt(r, out, "label", path, (v, p) => PanelSchema.Label(v, p, 1, 60))
         PanelSchema.Opt(r, out, "copy_header_default", path, (v, p) => PanelSchema.Bool(v, p))
+        return out
+    }
+
+    ; Manual "Como usar" do painel: so texto (sem HTML), em secoes com passos.
+    static Guide(g, path) {
+        PanelSchema.Obj(g, path, ["label", "intro", "sections"])
+        out := Map("label", "Como usar")
+        PanelSchema.Opt(g, out, "label", path, (v, p) => PanelSchema.Label(v, p, 1, 30))
+        PanelSchema.Opt(g, out, "intro", path, (v, p) => PanelSchema.Label(v, p, 1, 300))
+        list := PanelSchema.Arr(PanelSchema.Req(g, "sections", path), path ".sections", 1, 10, "seções")
+        sections := []
+        for i, s in list {
+            sp := path ".sections[" i "]"
+            PanelSchema.Obj(s, sp, ["title", "steps"])
+            title := PanelSchema.Label(PanelSchema.Req(s, "title", sp), sp ".title", 1, 60)
+            steps := []
+            for j, t in PanelSchema.Arr(PanelSchema.Req(s, "steps", sp), sp ".steps", 1, 12, "passos")
+                steps.Push(PanelSchema.Label(t, sp ".steps[" j "]", 1, 300))
+            sections.Push(Map("title", title, "steps", steps))
+        }
+        out["sections"] := sections
         return out
     }
 

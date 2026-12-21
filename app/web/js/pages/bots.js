@@ -6,10 +6,21 @@ import * as panels from '../panels.js';
 import { fmtInt, fmtPct, fmtMinutes } from '../format.js';
 import { pageHeader, loadingState, errorState, emptyState, statusPill, gainBadge, timeEl, attempt, field, toast } from '../ui.js';
 import { describeError } from '../panel-fields.js';
+import { botLogoUrl } from '../bot-logo.js';
 import { openBotSettings, configBlocksStart, startRejected } from '../settings-form.js';
 
 const MAX_TIMEOUT_S = 604800; // 7 dias; 0 = sem limite
 const RELOAD_DEBOUNCE_MS = 800;
+
+// Ocioso: o logo do bot (bot.json "logo") no lugar do traço; se a imagem não carregar, volta o traço.
+function idleMark(bot) {
+  const dash = () => h('span', { class: 'live-count is-idle', text: '—' });
+  const src = botLogoUrl(bot.logo);
+  if (!src) return dash();
+  const img = h('img', { class: 'live-logo', src, alt: '', width: '40', height: '40', decoding: 'async' });
+  img.addEventListener('error', () => img.replaceWith(dash()), { once: true });
+  return img;
+}
 
 function metric(label, ...value) {
   return h('div', { class: 'metric' }, h('dt', { text: label }), h('dd', null, ...value));
@@ -119,7 +130,7 @@ function botCard(initial, reload) {
     if (card) card.classList.toggle('is-running', bot.running);
     replace(liveHost, bot.running && bot.current
       ? [h('span', { class: 'live-count', text: fmtInt(bot.current.items) }), h('span', { class: 'live-caption' }, h('strong', { text: 'itens processados' }), h('span', { class: 'muted small' }, 'em execução desde ', timeEl(bot.current.started_at)))]
-      : [h('span', { class: 'live-count is-idle', text: '—' }), h('span', { class: 'live-caption' }, h('strong', { text: 'Ocioso' }), h('span', { class: 'muted small' }, 'última execução ', last ? timeEl(last.started_at) : 'nunca'))]);
+      : [idleMark(bot), h('span', { class: 'live-caption' }, h('strong', { text: 'Ocioso' }), h('span', { class: 'muted small' }, 'última execução ', last ? timeEl(last.started_at) : 'nunca'))]);
     replace(metrics,
       metric('Último sinal', bot.last_beat ? timeEl(bot.last_beat) : '—'),
       metric('Sucesso 7 dias', week.runs > 0 ? `${fmtPct(week.success_rate)} (${fmtInt(week.runs)})` : '—'),

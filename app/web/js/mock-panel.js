@@ -36,6 +36,9 @@ const UI_PIX = {
     { id: 'log', type: 'log', max_lines: 200 },
   ],
   results: { label: 'Ver resultados', copy_header_default: false },
+  guide: { label: 'Como usar', intro: 'Confere os pagamentos da planilha e devolve a lista para copiar.', sections: [
+    { title: 'Antes de começar', steps: ['Preencha usuário e senha em "Configurações".', 'Tenha a planilha CSV pronta.'] },
+    { title: 'Passo a passo', steps: ['Clique em "Iniciar sessão".', 'Escolha a data e a planilha em "Nova pesquisa".', 'Clique em "Iniciar".'] }] },
 };
 
 const UI_CONTRATOS = {

@@ -61,7 +61,7 @@ RouterBasics() {
 
 RouterBots() {
     env := RouterEnv()
-    env.AddBot("ok", 'FileAppend("ORCH_ITEMS 2``n", "*", "UTF-8-RAW")', '{"name":"Bot Ok","minutes_per_item":1.5}')
+    env.AddBot("ok", 'FileAppend("ORCH_ITEMS 2``n", "*", "UTF-8-RAW")', '{"name":"Bot Ok","minutes_per_item":1.5,"logo":"ok-logo.png"}')
     env.AddBot("sl", "Sleep(60000)")
     res := env.Call("GET", "/api/bots")
     AssertEq(res["status"], 200)
@@ -77,6 +77,8 @@ RouterBots() {
     AssertEq(v["week"]["runs"], 0)
     AssertEq(v["week"]["gain_mode"], "")
     AssertFalse(v.Has("command"))
+    AssertEq(v["logo"], "ok-logo.png")
+    AssertTrue(res["body"][2]["logo"] == JSON.null, "sem logo: null")
     AssertEq(env.Call("POST", "/api/bots/zz/start")["status"], 404)
     AssertEq(env.Call("POST", "/api/bots/zz/stop")["status"], 409, "stop de bot que nao roda: 409")
     AssertEq(env.Call("POST", "/api/bots/zz/restart")["status"], 404)
