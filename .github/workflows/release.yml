@@ -43,11 +43,13 @@ jobs:
           git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
           mkdir -p dist
           if [ "$(git cat-file -t "$TAG")" = "tag" ]; then
-            git tag -l --format='%(contents:subject)%0a%(contents:body)' "$TAG" | sed '/-----BEGIN PGP/,$d' > notas.txt
+            # Corta assinaturas (PGP/SSH) que vem junto da mensagem.
+            git tag -l --format='%(contents:subject)%0a%(contents:body)' "$TAG" | sed '/-----BEGIN /,$d' > notas.txt
           else
             : > notas.txt
           fi
-          cat notas.txt
+          # Sem eco das notas: texto livre no log poderia virar comando do runner.
+          wc -c notas.txt
 
       - name: Empacotar
         run: python3 .github/scripts/empacotar.py "$VERSAO" dist notas.txt
@@ -59,5 +61,8 @@ jobs:
         run: |
           set -euo pipefail
           { cat notas.txt; printf '\n---\nQuem já tem o Orchestrator recebe esta versão sozinho ao abrir pelo "Abrir Orchestrator.vbs".\n'; } > corpo.md
+          # Cria como rascunho e so publica com os dois arquivos enviados: os clientes
+          # nunca veem uma release "latest" sem latest.json ou sem o zip.
           gh release create "$TAG" "dist/Orchestrator-$VERSAO.zip" dist/latest.json \
-            --title "Orchestrator $VERSAO" --notes-file corpo.md --verify-tag
+            --title "Orchestrator $VERSAO" --notes-file corpo.md --verify-tag --draft
+          gh release edit "$TAG" --draft=false --latest

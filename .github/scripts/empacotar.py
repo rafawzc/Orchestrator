@@ -54,7 +54,7 @@ def arquivos_do_head() -> dict[str, bytes]:
 
 
 def montar(versao: str, saida: Path, notas: str) -> dict:
-    if not VERSAO_RE.match(versao):
+    if not VERSAO_RE.fullmatch(versao):
         raise SystemExit(f"versao invalida: {versao!r} (use X.Y.Z)")
     arquivos = arquivos_do_head()
     arquivos["VERSION"] = (versao + "\r\n").encode()
@@ -74,6 +74,7 @@ def montar(versao: str, saida: Path, notas: str) -> dict:
         "zip": nome_zip,
         "sha256": hashlib.sha256(caminho_zip.read_bytes()).hexdigest(),
         "arquivos": len(arquivos),
+        "bytes": sum(len(c) for c in arquivos.values()),
         "notas": notas.strip()[:MAX_NOTAS],
     }
     (saida / "latest.json").write_text(json.dumps(manifesto, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

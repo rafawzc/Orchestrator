@@ -11,6 +11,7 @@ Test("update: pacote extraído é conferido", UpdateCheckStaging)
 Test("update: aplica, preserva dados/bots/config e guarda backup", UpdateApply)
 Test("update: falha no meio desfaz tudo", UpdateApplyRollback)
 Test("update: clone do git não se atualiza", UpdateShouldCheck)
+Test("update: volta atrás informa quando não conseguiu restaurar", UpdateRollbackReport)
 
 UpdateCompare() {
     AssertEq(Updater.Compare("1.2.3", "1.2.3"), 0)
@@ -33,7 +34,7 @@ UpdateLocalVersion() {
 }
 
 ManifestText(over := "") {
-    m := Map("versao", "3.1.0", "zip", "Orchestrator-3.1.0.zip", "sha256", StrRepeat("ab", 32), "arquivos", 120, "notas", "Novidade`n- item")
+    m := Map("versao", "3.1.0", "zip", "Orchestrator-3.1.0.zip", "sha256", StrRepeat("ab", 32), "arquivos", 120, "bytes", 5000, "notas", "Novidade`n- item")
     if IsObject(over) {
         for k, v in over {
             if (v = "__del")
@@ -66,7 +67,8 @@ UpdateManifestOk() {
 UpdateManifestBad() {
     bads := [Map("versao", "3.1"), Map("versao", "__del"), Map("versao", "3.1.0;x"),
         Map("zip", "Orchestrator-3.0.0.zip"), Map("zip", "..\..\x.zip"), Map("sha256", "abc"), Map("sha256", 5),
-        Map("arquivos", 0), Map("arquivos", "10"), Map("arquivos", 999999)]
+        Map("arquivos", 0), Map("arquivos", "10"), Map("arquivos", 999999),
+        Map("bytes", "__del"), Map("bytes", 0), Map("bytes", 999999999999), Map("versao", "3.1.0`n")]
     for over in bads {
         ok := false
         try {
@@ -124,10 +126,11 @@ MakeInstalled() {
 
 UpdateCheckStaging() {
     s := MakeStaging("3.1.0")
-    m := { version: "3.1.0", files: Updater.CountFiles(s) }
+    m := { version: "3.1.0", files: Updater.CountFiles(s), bytes: Updater.TotalBytes(s) }
     AssertEq(Updater.CheckStaging(s, m), "")
-    AssertContains(Updater.CheckStaging(s, { version: "3.2.0", files: m.files }), "outra versão")
-    AssertContains(Updater.CheckStaging(s, { version: "3.1.0", files: m.files + 1 }), "incompleto")
+    AssertContains(Updater.CheckStaging(s, { version: "3.2.0", files: m.files, bytes: m.bytes }), "outra versão")
+    AssertContains(Updater.CheckStaging(s, { version: "3.1.0", files: m.files + 1, bytes: m.bytes }), "incompleto")
+    AssertContains(Updater.CheckStaging(s, { version: "3.1.0", files: m.files, bytes: m.bytes + 1 }), "pela metade")
     FileDelete(s "\app\atualizar.ahk")
     AssertContains(Updater.CheckStaging(s, m), "app\atualizar.ahk")
 }
@@ -180,4 +183,15 @@ UpdateShouldCheck() {
     AssertTrue(Updater.ShouldCheck(r))
     DirCreate(r "\.git")
     AssertFalse(Updater.ShouldCheck(r))
+}
+
+UpdateRollbackReport() {
+    r := TempDir("upd_rb")
+    b := r "\backup"
+    WriteText(r "\app\novo.ahk", "novo")
+    WriteText(b "\VERSION", "3.0.0")
+    AssertTrue(Updater.Rollback(r, b, [{ rel: "VERSION", dir: false, hadOld: true }]), "restaura")
+    AssertEq(Fs.ReadText(r "\VERSION"), "3.0.0")
+    ; backup do app sumiu: a pasta nova sai, mas nada volta -> false
+    AssertFalse(Updater.Rollback(r, b, [{ rel: "app", dir: true, hadOld: true }]), "avisa falha")
 }

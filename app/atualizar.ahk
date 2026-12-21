@@ -9,6 +9,8 @@
 ; Detalhes: docs\ATUALIZACAO.md.
 
 global UpdMutexName := "Local\OrchestratorAHK_v3"   ; o mesmo de Orchestrator.ahk
+global UpdSelfMutex := "Local\OrchestratorAtualizador"
+global UpdAskSeconds := 300   ; sem resposta = "nao" (o app abre na versao atual)
 global UpdTitle := "Orchestrator"
 global UpdMaxLogBytes := 65536
 
@@ -32,9 +34,14 @@ UpdateMain(root) {
         return
     if OrchestratorRunning()
         return
+    ; Um atualizador por vez (duplo clique repetido): o mutex vive ate o processo sair.
+    DllCall("CreateMutexW", "Ptr", 0, "Int", 1, "WStr", UpdSelfMutex, "Ptr")
+    if (A_LastError = 183)  ; ERROR_ALREADY_EXISTS
+        return
     installed := Updater.LocalVersion(root)
-    work := A_Temp "\orchestrator-atualizacao"
-    try DirDelete(work, true)
+    work := root "\data\atualizacao\tmp"
+    if DirExist(work)
+        DirDelete(work, true)   ; se nao der para limpar, aborta (cai no log)
     DirCreate(work)
     try {
         HttpSave(Updater.ManifestUrl, work "\latest.json", 5000)
@@ -52,9 +59,14 @@ UpdateMain(root) {
         InstallRelease(root, m, work, progress)
     } catch as e {
         progress.Destroy()
-        UpdLog(root, "falha ao atualizar para " m.version ": " e.Message)
-        MsgBox("Não foi possível atualizar agora (" e.Message ").`n`nO Orchestrator vai abrir na versão atual; "
-            "a atualização será oferecida de novo na próxima vez.", UpdTitle, "Icon! 0x40000")
+        broken := e.Extra = "rollback-incompleto"
+        UpdLog(root, "falha ao atualizar para " m.version ": " e.Message (broken ? " (volta atrás incompleta)" : ""))
+        if broken
+            MsgBox("A atualização falhou e não foi possível voltar a versão anterior por completo (" e.Message ").`n`n"
+                "A cópia da versão anterior está em:`n" root "\data\atualizacao\anterior`n`nAvise o suporte.", UpdTitle, "Iconx 0x40000")
+        else
+            MsgBox("Não foi possível atualizar agora (" e.Message ").`n`nO Orchestrator vai abrir na versão atual; "
+                "a atualização será oferecida de novo na próxima vez.", UpdTitle, "Icon! 0x40000")
         return
     }
     progress.Destroy()
@@ -71,7 +83,7 @@ InstallRelease(root, m, work, progress) {
     progress["msg"].Value := "Instalando a versão " m.version "…"
     staging := work "\extraido"
     DirCreate(staging)
-    ExtractZip(zip, staging, m.files)
+    ExtractZip(zip, staging, m)
     reason := Updater.CheckStaging(staging, m)
     if (reason != "")
         throw Error(reason)
@@ -93,7 +105,7 @@ AskToUpdate(m, installed) {
     if (m.notes != "")
         msg .= "`n`nNovidades:`n" m.notes
     msg .= "`n`nAtualizar agora? Leva poucos segundos.`nSeus bots, dados e configurações são mantidos."
-    return MsgBox(msg, UpdTitle " — atualização disponível", "YesNo Iconi 0x40000") = "Yes"
+    return MsgBox(msg, UpdTitle " — atualização disponível", "YesNo Iconi 0x40000 T" UpdAskSeconds) = "Yes"
 }
 
 ShowProgress(text) {
@@ -118,6 +130,9 @@ HttpSave(url, path, receiveMs) {
     req.Send()
     if (req.Status != 200)
         throw Error("servidor respondeu " req.Status)
+    size := req.GetResponseHeader("Content-Length")
+    if (size != "" && IsInteger(size) && size + 0 > Updater.MaxBytes)
+        throw Error("arquivo grande demais")
     stream := ComObject("ADODB.Stream")
     stream.Type := 1  ; binario
     stream.Open()
@@ -135,8 +150,9 @@ SystemProxy() {
     return ""
 }
 
-; Extrai com o proprio Windows (sem programa externo) e espera todos os arquivos aparecerem.
-ExtractZip(zip, dest, expected) {
+; Extrai com o proprio Windows (sem programa externo) e espera todos os arquivos estarem
+; completos (contagem e bytes do manifesto); se o tempo acabar, CheckStaging recusa o pacote.
+ExtractZip(zip, dest, manifest) {
     shell := ComObject("Shell.Application")
     src := shell.NameSpace(zip)
     dst := shell.NameSpace(dest)
@@ -144,7 +160,7 @@ ExtractZip(zip, dest, expected) {
         throw Error("não foi possível abrir o pacote")
     dst.CopyHere(src.Items(), 4 | 16 | 512 | 1024)  ; sem janela, sim para tudo, sem confirmar pastas, sem erros na tela
     deadline := A_TickCount + 120000
-    while (Updater.CountFiles(dest) < expected && A_TickCount < deadline)
+    while (!Updater.StagingComplete(dest, manifest) && A_TickCount < deadline)
         Sleep(250)
 }
 

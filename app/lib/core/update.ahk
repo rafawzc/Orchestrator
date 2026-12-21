@@ -7,9 +7,10 @@
 class Updater {
     static ManifestUrl := "https://github.com/rafawzc/Orchestrator/releases/latest/download/latest.json"
     static DownloadBase := "https://github.com/rafawzc/Orchestrator/releases/download/"
-    static VersionRe := "^\d{1,4}\.\d{1,4}\.\d{1,4}$"
+    static VersionRe := "D)^\d{1,4}\.\d{1,4}\.\d{1,4}$"   ; D): "$" nao aceita quebra de linha no fim
     static MaxNotes := 600
     static MaxFiles := 20000
+    static MaxBytes := 200 * 1024 * 1024
 
     ; Trocados inteiros pela versao nova (pastas e arquivos que vem da release).
     static ReplaceDirs := ["app", "bots\_sdk", "bots\_exemplos"]
@@ -54,14 +55,17 @@ class Updater {
         if (zip != "Orchestrator-" ver ".zip")
             throw Error("nome do pacote inválido no manifesto")
         sha := StrLower(Updater.Field(m, "sha256"))
-        if !RegExMatch(sha, "^[0-9a-f]{64}$")
+        if !RegExMatch(sha, "D)^[0-9a-f]{64}$")
             throw Error("hash inválido no manifesto")
         files := m.Has("arquivos") ? m["arquivos"] : ""
         if (Type(files) != "Integer" || files < 1 || files > Updater.MaxFiles)
             throw Error("quantidade de arquivos inválida no manifesto")
+        bytes := m.Has("bytes") ? m["bytes"] : ""
+        if (Type(bytes) != "Integer" || bytes < 1 || bytes > Updater.MaxBytes)
+            throw Error("tamanho inválido no manifesto")
         notes := (m.Has("notas") && Type(m["notas"]) = "String") ? m["notas"] : ""
         notes := Str.Truncate(Str.Trim(RegExReplace(notes, "[\x00-\x09\x0B\x0C\x0E-\x1F]")), Updater.MaxNotes)
-        return { version: ver, zip: zip, sha256: sha, files: files, notes: notes,
+        return { version: ver, zip: zip, sha256: sha, files: files, bytes: bytes, notes: notes,
             url: Updater.DownloadBase "v" ver "/" zip }
     }
 
@@ -103,6 +107,17 @@ class Updater {
         return n
     }
 
+    ; Soma dos tamanhos: pega arquivo extraido pela metade (a contagem sozinha nao pega).
+    static TotalBytes(dir) {
+        n := 0
+        loop files dir "\*", "FR"
+            n += A_LoopFileSize
+        return n
+    }
+
+    ; Verdadeiro quando a pasta tem exatamente os arquivos e bytes do manifesto.
+    static StagingComplete(dir, manifest) => Updater.CountFiles(dir) = manifest.files && Updater.TotalBytes(dir) = manifest.bytes
+
     ; "" se o pacote extraido esta completo e e da versao esperada; senao o motivo.
     static CheckStaging(staging, manifest) {
         for rel in Updater.Required {
@@ -111,12 +126,13 @@ class Updater {
         }
         if (Str.Trim(Fs.ReadText(staging "\VERSION")) != manifest.version)
             return "pacote de outra versão"
-        if (Updater.CountFiles(staging) != manifest.files)
-            return "pacote incompleto (arquivos faltando)"
+        if !Updater.StagingComplete(staging, manifest)
+            return "pacote incompleto (arquivos faltando ou pela metade)"
         return ""
     }
 
     ; Troca os itens da release em root. O que existia vai para backup; qualquer falha desfaz tudo.
+    ; Se nem a volta atras der certo, o erro lancado tem Extra = "rollback-incompleto".
     static Apply(root, staging, backup) {
         DirCreate(backup)
         done := []
@@ -133,7 +149,8 @@ class Updater {
                 FileCopy(staging "\" rel, root "\" rel)
             }
         } catch as e {
-            Updater.Rollback(root, backup, done)
+            if !Updater.Rollback(root, backup, done)
+                throw Error(e.Message, -1, "rollback-incompleto")
             throw e
         }
     }
@@ -157,15 +174,22 @@ class Updater {
     }
 
     ; Desfaz na ordem inversa: apaga o que entrou e devolve o que estava antes.
+    ; Continua mesmo se um passo falhar; devolve false se algo nao voltou.
     static Rollback(root, backup, done) {
+        ok := true
         i := done.Length
         while (i >= 1) {
             step := done[i--]
             dst := root "\" step.rel
-            try Updater.DeleteItem(dst, step.dir)
-            if step.hadOld
-                try Updater.MoveItem(backup "\" step.rel, dst, step.dir)
+            try {
+                Updater.DeleteItem(dst, step.dir)
+                if step.hadOld
+                    Updater.MoveItem(backup "\" step.rel, dst, step.dir)
+            } catch {
+                ok := false
+            }
         }
+        return ok
     }
 
     static MoveItem(from, to, isDir) {

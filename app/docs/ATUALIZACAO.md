@@ -18,7 +18,9 @@ A fonte é a página de releases do GitHub (repositório público, sem token).
 3. O workflow `Release` (`.github/workflows/release.yml`) confere que a tag está na `main`,
    monta o pacote com `.github/scripts/empacotar.py` e publica a release com dois arquivos:
    - `Orchestrator-3.1.0.zip`: o app no estado da tag, mais o arquivo `VERSION`;
-   - `latest.json`: versão, nome do zip, SHA-256, quantidade de arquivos e notas.
+   - `latest.json`: versão, nome do zip, SHA-256, quantidade de arquivos, total de bytes e notas.
+
+   A release nasce como rascunho e só fica pública com os dois arquivos enviados.
 
 A versão sempre sobe (X.Y.Z); o atualizador nunca instala uma versão mais velha que a instalada.
 
@@ -34,6 +36,10 @@ A versão sempre sobe (X.Y.Z); o atualizador nunca instala uma versão mais velh
 4. Baixa o zip, confere o SHA-256, extrai com o próprio Windows e confere versão e quantidade de arquivos.
 5. Troca os itens da release. O que existia vai para `data\atualizacao\anterior\`;
    qualquer falha no meio desfaz a troca e o app abre na versão antiga.
+   Se nem a volta atrás der certo, a mensagem mostra onde está a cópia anterior.
+
+Um atualizador roda por vez (mutex `Local\OrchestratorAtualizador`); a pasta de trabalho é `data\atualizacao\tmp`.
+A pergunta some sozinha em 5 minutos sem resposta (conta como "não").
 
 | Item | Na atualização |
 |---|---|
@@ -46,6 +52,8 @@ Registro: `data\atualizacao\atualizacao.log`.
 
 ## Limites
 
+- `bots\_sdk\` e `bots\_exemplos\` são trocados inteiros: alterações locais neles vão para `data\atualizacao\anterior\`
+  e somem na atualização seguinte (só a última cópia é guardada).
 - Os bots reais não estão no repositório (credenciais, dados de clientes), então não são atualizados por aqui.
 - Proxy por script automático (PAC) não é seguido; nesse caso a verificação falha e o app abre normalmente.
 - Cópias distribuídas antes desta funcionalidade não têm o atualizador: precisam receber a pasta uma última vez.
