@@ -4,7 +4,8 @@
 ; Descobre os bots dentro de bots\ sem exigir cadastro (porte de internal/bots).
 ;
 ; Um bot e um Map com: id, name, description, version, type, path, entry, command (lista,
-; opcional), minutes_saved, minutes_per_item, timeout_seconds e close_on_done (0/1).
+; opcional), minutes_saved, minutes_per_item, timeout_seconds, close_on_done (0/1) e logo (nome de
+; um arquivo de imagem em assets\logos ou "").
 ; Protocolo 2 (docs\BOT-PANEL.md): o bot.json pode trazer "ui" e "settings", validados por
 ; PanelSchema. O bot ganha protocol (1 ou 2), ui e settings (Map normalizado ou ""), ui_error
 ; (motivo curto quando um bloco foi descartado ou "").
@@ -65,6 +66,7 @@ class Discovery {
         bot["id"] := Discovery.First(Discovery.Text(m, "id"), base)
         bot["name"] := Discovery.First(Discovery.Text(m, "name"), base)
         bot["description"] := Discovery.Text(m, "description")
+        bot["logo"] := Discovery.LogoName(Discovery.Text(m, "logo"))
         bot["version"] := Discovery.First(Discovery.Text(m, "version"), "1.0.0")
         bot["type"] := StrLower(Discovery.First(Discovery.Text(m, "type"), Discovery.TypeOf(entry)))
         bot["path"] := folder
@@ -120,6 +122,10 @@ class Discovery {
             return none
         return Type(m) = "Map" ? PanelSchema.Check(m) : none
     }
+
+    ; Logo do card (bot.json "logo"): so o nome de um arquivo de imagem dentro de assets\logos.
+    ; Caminho, ".." ou outra extensao viram "" (o card mostra o traco).
+    static LogoName(name) => RegExMatch(name, "i)^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}\.(png|jpe?g|svg|webp|gif)\z") && !InStr(name, "..") ? name : ""
 
     static Text(m, key) => (m.Has(key) && Type(m[key]) = "String") ? m[key] : ""
 

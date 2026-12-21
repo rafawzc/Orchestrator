@@ -15,6 +15,9 @@ bots/*
 !bots/_exemplos/
 !bots/LEIA-ME.txt
 
+# Logos dos bots (marcas de terceiros): ficam só na máquina, em assets/logos.
+/assets/
+
 # Segredos em qualquer lugar
 **/.env
 **/.env.*

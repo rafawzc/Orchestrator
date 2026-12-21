@@ -26,7 +26,8 @@ class BotRoutes {
             SplitPath(b["entry"], &entry)
         v := Map("id", b["id"], "name", b["name"], "description", b["description"], "version", b["version"], "type", b["type"],
             "path", folder, "entry", entry, "minutes_saved", b["minutes_saved"], "minutes_per_item", b["minutes_per_item"],
-            "timeout_seconds", b["timeout_seconds"], "close_on_done", Jsn.Bool(b["close_on_done"]))
+            "timeout_seconds", b["timeout_seconds"], "close_on_done", Jsn.Bool(b["close_on_done"]),
+            "logo", b.Get("logo", "") != "" ? b["logo"] : Jsn.Null)
         isRunning := running.Has(b["id"])
         v["running"] := Jsn.Bool(isRunning)
         v["current"] := isRunning ? running[b["id"]] : Jsn.Null
