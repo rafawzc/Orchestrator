@@ -3,24 +3,15 @@
 Quem recebeu a pasta do Orchestrator recebe as versões novas sozinho, sem ninguém reenviar arquivos.
 A fonte é a página de releases do GitHub (repositório público, sem token).
 
-## Publicar uma versão
+## Onde ficam as releases
 
-1. Faça o merge das mudanças na `main` (PR com CI verde).
-2. Crie uma tag anotada na `main` e envie:
+Este repositório público não publica releases: a distribuição para quem usa sai de um repositório
+privado, que junta o app e os bots reais e tem o seu próprio workflow de release e empacotador.
+Sem release aqui, o atualizador de uma cópia deste repositório não encontra versão e o app abre normalmente.
 
-   ```
-   git switch main && git pull
-   git tag -a v3.1.0 -m "Novidades da versão" -m "- item 1" -m "- item 2"
-   git push origin v3.1.0
-   ```
-
-   A mensagem da tag (até 600 caracteres) aparece na pergunta "Atualizar agora?".
-3. O workflow `Release` (`.github/workflows/release.yml`) confere que a tag está na `main`,
-   monta o pacote com `.github/scripts/empacotar.py` e publica a release com dois arquivos:
-   - `Orchestrator-3.1.0.zip`: o app no estado da tag, mais o arquivo `VERSION`;
-   - `latest.json`: versão, nome do zip, SHA-256, quantidade de arquivos, total de bytes e notas.
-
-   A release nasce como rascunho e só fica pública com os dois arquivos enviados.
+O formato esperado de uma release (usado pelo `app/atualizar.ahk`):
+- `Orchestrator-X.Y.Z.zip`: o app no estado da tag, mais o arquivo `VERSION`;
+- `latest.json`: versão, nome do zip, SHA-256, quantidade de arquivos, total de bytes e notas.
 
 A versão sempre sobe (X.Y.Z); o atualizador nunca instala uma versão mais velha que a instalada.
 
