@@ -145,7 +145,8 @@ Regras gerais:
   "toolbar":  ["abrir_chrome", "iniciar", "pausar", "continuar", "cancelar"],
   "widgets":  [ ...Widget ],
   "sections": [ {"id":"painel","label":"Dashboard","widgets":["resumo","fila","log"]} ],
-  "results":  {"label":"Ver resultados","copy_header_default":false}
+  "results":  {"label":"Ver resultados","copy_header_default":false},
+  "guide":    {"label":"Como usar","intro":"...","sections":[{"title":"Antes de começar","steps":["...","..."]}]}
 }
 ```
 
@@ -157,6 +158,7 @@ Regras gerais:
 | `widgets` | 1 a 20 |
 | `sections` | opcional, 2 a 8. Sem `sections`: página única com os widgets na ordem. Com `sections`: menu lateral (como o WhatsApp); cada widget aparece em exatamente uma seção |
 | `results` | opcional. Mostra o botão "Ver resultados" (aparece quando existe ao menos um `ORCH_RESULT`) |
+| `guide` | opcional. Manual do bot: botão "Como usar" no topo da aba (sempre visível, mesmo sem sessão) que abre um modal. `label?` ≤ 30 (padrão "Como usar"), `intro?` ≤ 300, `sections` 1 a 10 de `{title ≤ 60, steps: 1 a 12 textos ≤ 300}`. Só texto, sem HTML; os passos aparecem numerados |
 
 **Ação**
 ```json

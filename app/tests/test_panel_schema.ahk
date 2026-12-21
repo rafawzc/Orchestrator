@@ -36,7 +36,8 @@ PanelBase() {
     {"id":"status","label":"Status","width":110,"format":"text","tones":{"ok":"ok"}}]},
     {"id":"mensagem","type":"message_editor","label":"Mensagem","max_length":4000,"hint":"Dica"},
     {"id":"log","type":"log","max_lines":100,"filter":true}],
-    "results":{"label":"Ver resultados","copy_header_default":true}},
+    "results":{"label":"Ver resultados","copy_header_default":true},
+    "guide":{"label":"Manual","intro":"Para que serve.","sections":[{"title":"Antes","steps":["Abra o Chrome.","Entre no site."]}]}},
     "settings":{"groups":[{"label":"Geral","fields":["cc"]}],"fields":[
     {"id":"cc","type":"text","label":"Cc","max_length":100},
     {"id":"modo","type":"select","label":"Modo","default":"a","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}],
@@ -99,6 +100,14 @@ PanelSchemaFull() {
     AssertEq(table["columns"][2]["tones"]["ok"], "ok")
     AssertEq(ui["widgets"][8]["max_lines"], 100)
     AssertTrue(ui["results"]["copy_header_default"] == JSON.true)
+    AssertEq(ui["guide"]["label"], "Manual")
+    AssertEq(ui["guide"]["intro"], "Para que serve.")
+    AssertEq(ui["guide"]["sections"][1]["title"], "Antes")
+    AssertEq(ui["guide"]["sections"][1]["steps"][2], "Entre no site.")
+    g := Chk('{"ui":{"actions":[{"id":"a","label":"A"}],"widgets":[{"id":"e","type":"status"}],"guide":{"sections":[{"title":"T","steps":["P"]}]}}}')
+    AssertEq(g["error"], "")
+    AssertEq(g["ui"]["guide"]["label"], "Como usar", "padrao do guide")
+    AssertFalse(g["ui"]["guide"].Has("intro"))
     st := r["settings"]
     AssertEq(st["fields"].Length, 3)
     AssertEq(st["fields"][1]["max_length"], 100)
@@ -229,6 +238,17 @@ PanelSchemaInvalid() {
         ["hint longo", Mut(b, '"hint":"Dica"', '"hint":"' Format("{:201}", "") 'x"'), "ui.widgets[7].hint"],
         ["results chave", Mut(b, '"copy_header_default":true', '"copy_header_default":true,"x":1'), "ui.results"],
         ["results copy texto", Mut(b, '"copy_header_default":true', '"copy_header_default":"sim"'), "ui.results.copy_header_default"],
+        ["guide chave", Mut(b, '"label":"Manual",', '"label":"Manual","x":1,'), "ui.guide"],
+        ["guide label longo", Mut(b, '"label":"Manual"', '"label":"' Format("{:30}", "") 'x"'), "ui.guide.label"],
+        ["guide intro html", Mut(b, '"intro":"Para que serve."', '"intro":"<b>oi</b>"'), "ui.guide.intro"],
+        ["guide sem secoes", Mut(b, ',"sections":[{"title":"Antes"', ',"x":[{"title":"Antes"'), "ui.guide"],
+        ["guide secoes vazias", Mut(b, '"sections":[{"title":"Antes","steps":["Abra o Chrome.","Entre no site."]}]', '"sections":[]'), "ui.guide.sections"],
+        ["guide secao sem titulo", Mut(b, '{"title":"Antes",', '{'), "ui.guide.sections[1]"],
+        ["guide passos vazios", Mut(b, '"steps":["Abra o Chrome.","Entre no site."]', '"steps":[]'), "ui.guide.sections[1].steps"],
+        ["guide passo numero", Mut(b, '"Entre no site."', '5'), "ui.guide.sections[1].steps[2]"],
+        ["guide passo longo", Mut(b, '"Entre no site."', '"' Format("{:300}", "") 'x"'), "ui.guide.sections[1].steps[2]"],
+        ["guide passo html", Mut(b, '"Entre no site."', '"<script>x</script>"'), "ui.guide.sections[1].steps[2]"],
+        ["guide passo controle", Mut(b, '"Entre no site."', '"linha\nnova"'), "ui.guide.sections[1].steps[2]"],
     ]
     for c in ui
         ExpectUiError(c[2], c[3], c[1])
@@ -242,6 +262,9 @@ PanelSchemaCounts() {
     ExpectUiError('{"ui":{"actions":[{"id":"a","label":"A"}],"widgets":[' Rep(21, '{"id":"w#","type":"progress"}') ']}}', "ui.widgets", "21 widgets")
     ExpectUiError('{"ui":{"actions":[{"id":"a","label":"A"}],"widgets":[]}}', "ui.widgets", "0 widgets")
     tool := '"toolbar":[' Rep(9, '"a"') ']'
+    ExpectUiError(head ',"guide":{"sections":[' Rep(11, '{"title":"T#","steps":["P"]}') ']}}}', "ui.guide.sections", "11 secoes no guide")
+    ExpectUiError(head ',"guide":{"sections":[{"title":"T","steps":[' Rep(13, '"P#"') ']}]}}}', "ui.guide.sections[1].steps", "13 passos")
+    AssertEq(Chk(head ',"guide":{"sections":[' Rep(10, '{"title":"T#","steps":[' Rep(12, '"P#"') ']}') ']}}}')["error"], "", "10 secoes x 12 passos")
     ExpectUiError(head ',' tool '}}', "ui.toolbar", "9 itens na toolbar")
     cols := Rep(21, '{"id":"c#","label":"C"}')
     ExpectUiError(head ',"x":0}}', "ui", "chave desconhecida")

@@ -25,6 +25,11 @@ bot.json
                            7 dias); depois disso o bot e encerrado
   close_on_done            true = o orquestrador fecha o bot ao receber OrchDone
   command                  (opcional) comando completo, no lugar de entry/type
+  logo                     (opcional) nome do arquivo de imagem em assets\logos
+                           (png, jpg, svg, webp ou gif; ex.: "meu-bot.png"). Aparece no
+                           card do bot quando ele esta ocioso. A pasta assets\ nao vai
+                           para o GitHub. Se criar a pasta assets\logos com o
+                           orquestrador aberto, reinicie-o.
 
 PROTOCOLO (o SDK faz isso por voce)
 -----------------------------------
@@ -46,6 +51,8 @@ PAINEL NO ORQUESTRADOR (PROTOCOLO 2, so AutoHotkey)
 Bots com blocos "ui" e/ou "settings" no bot.json rodam numa aba do orquestrador
 (botoes, tabela, estatisticas, log, resultados para copiar). Contrato completo:
 app\docs\BOT-PANEL.md. Exemplo pronto: bots/_exemplos/exemplo_painel.
+Manual do bot: o bloco "guide" dentro de "ui" (titulos de secao e passos em texto
+simples, sem HTML) vira o botao "Como usar" no topo da aba.
 O orquestrador manda comandos pelo stdin (uma linha JSON cada); o SDK le sem
 bloquear (timer de 100 ms) e chama os seus handlers:
   OrchOnConfig(fn)            fn(valores Map): valida; lance Error para recusar
