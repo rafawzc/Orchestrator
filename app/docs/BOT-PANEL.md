@@ -506,35 +506,62 @@ Saem as hotkeys F1/F2/F3/F10/F11, os `MsgBox` e o arquivo de status em `Document
 {
   "id": "Bot_PIX", "name": "Bot PIX", "entry": "bot_pix.ahk", "type": "ahk", "estimated_minutes_saved": 25.0,
   "ui": {
+    "guide": {"label": "Como usar", "intro": "...", "sections": [{"title": "Passo a passo", "steps": ["..."]}]},
     "actions": [
       {"id":"abrir_chrome","label":"Abrir Chrome","when":["idle","done","error"]},
-      {"id":"iniciar","label":"Iniciar","style":"primary","inline":true,"when":["idle","done"],
+      {"id":"iniciar","label":"Iniciar","style":"primary","inline":true,"when":["idle","done","error"],
        "fields":[
          {"id":"data","type":"date","label":"Data dos pagamentos","default":"today","max_date":"today","required":true},
-         {"id":"arquivo","type":"file","label":"Planilha","accept":[".csv"],"required":true}]},
+         {"id":"arquivo","type":"file","label":"Planilha (CSV)","accept":[".csv"],"required":false},
+         {"id":"contratos","type":"textarea","label":"Ou cole ficha, valor e contrato","rows":6,"max_length":20000,"required":false}]},
       {"id":"pausar","label":"Pausar","when":["running"]},
-      {"id":"continuar","label":"Continuar","when":["paused"]}
+      {"id":"continuar","label":"Continuar","when":["paused"]},
+      {"id":"parar","label":"Parar","style":"danger","when":["running","paused"],"confirm":"Parar depois do contrato atual?"}
     ],
-    "toolbar": ["abrir_chrome","pausar","continuar"],
+    "toolbar": ["abrir_chrome","pausar","continuar","parar"],
     "widgets": [
       {"id":"execucao","type":"actions","label":"Nova pesquisa","actions":["iniciar"]},
       {"id":"estado","type":"status"},
       {"id":"contagem","type":"stats","items":[
         {"id":"pix","label":"PIX","tone":"ok"},{"id":"site","label":"Site","tone":"info"},{"id":"sem_pag","label":"Sem pagamento","tone":"warn"},
-        {"id":"total","label":"Total"},{"id":"processados","label":"Processados"},{"id":"pendentes","label":"Pendentes"}]},
-      {"id":"progresso","type":"progress"},
-      {"id":"log","type":"log"}
+        {"id":"total","label":"Total"},{"id":"processados","label":"Processados"},{"id":"pendentes","label":"Pendentes"},
+        {"id":"chrome","label":"Chrome","format":"text"}]},
+      {"id":"progresso","type":"progress","label":"Andamento"},
+      {"id":"contratos","type":"table","label":"Contratos do lote","key":"item","max_rows":5000,"filter":true,"columns":[
+        {"id":"item","label":"#"},{"id":"ficha","label":"Ficha"},{"id":"contrato","label":"Contrato"},
+        {"id":"valor_planilha","label":"Valor planilha","format":"money"},{"id":"valor_sistema","label":"Valor sistema","format":"money"},
+        {"id":"status","label":"Situação"}]},
+      {"id":"log","type":"log","max_lines":500,"filter":true}
     ],
     "results": {"label":"Ver resultados","copy_header_default":false}
+  },
+  "settings": {
+    "fields": [
+      {"id":"usuario","type":"text","label":"Usuário do sistema","required":true},
+      {"id":"senha","type":"secret","label":"Senha do sistema","required":true},
+      {"id":"porta_cdp","type":"number","label":"Porta do Chrome (CDP)","min":1024,"max":65535,"integer":true,"default":9223},
+      {"id":"fechar_chrome","type":"checkbox","label":"Fechar o Chrome ao terminar","default":false}
+    ]
   }
 }
 ```
-A data e a planilha ficam sempre visíveis no topo da aba (ação `inline` no widget `execucao`): o
-campo `date` mostra o calendário nativo, já preenchido com hoje (como o `MonthCal` atual), e não
-aceita data futura. Substitui a janela `Application.EscolherDataAlvo()`.
+A data e a entrada ficam sempre visíveis no topo da aba (ação `inline` no widget `execucao`): o
+campo `date` mostra o calendário nativo, já preenchido com hoje, e não aceita data futura. A entrada
+é a planilha CSV **ou** o texto colado, nunca os dois. Substitui a janela `Application.EscolherDataAlvo()`.
+
+Texto colado: uma linha por contrato, na ordem **ficha, valor, contrato**, separada por TAB, `;` ou
+espaços. Se a cópia quebrar linhas no meio de um contrato (ou vier uma célula por linha), o bot
+reagrupa os campos de 3 em 3 nessa ordem. Só aceita o reagrupamento se todos os grupos forem válidos
+e avisa na confirmação e no log.
+
+`fechar_chrome` ligado: o bot fecha o Chrome que ele mesmo abriu quando o lote é concluído ou parado
+pelo operador. Se o lote para por erro, o Chrome fica aberto para conferência.
 
 Resultado: colunas `ficha` e `tipo` (`status_column:"tipo"`). "Copiar" sem cabeçalho reproduz o
 `FICHA<TAB>TIPO` de hoje; "Copiar por status" separa PIX, SITE e SEM PAG.
+
+Cada passo do `guide` tem no máximo 300 caracteres (seção 4). Acima disso o bloco `ui` é recusado e
+a aba do bot não abre o painel.
 
 ### 11.3 bot_email (tudo numa página + editor de mensagens)
 ```json
