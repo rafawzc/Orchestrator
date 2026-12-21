@@ -1,6 +1,7 @@
 ' Abrir Orchestrator.vbs
 ' Ponto de entrada: abre o Orchestrator com duplo clique, sem janela de console.
 ' Se o AutoHotkey v2 nao estiver instalado, guia a instalacao (so usuario atual).
+' Antes de abrir, roda app\atualizar.ahk: se houver versao nova no GitHub, pergunta e atualiza.
 ' Modo de teste: wscript/cscript "Abrir Orchestrator.vbs" /check
 Option Explicit
 
@@ -10,13 +11,14 @@ Const MB_OKCANCEL_INFO = 65   ' botoes OK/Cancelar + icone de informacao
 Const MB_ICONE_INFO = 64
 Const MB_ICONE_ERRO = 16
 
-Dim fso, shell, pastaRaiz, scriptApp, modoCheck
+Dim fso, shell, pastaRaiz, scriptApp, scriptAtualizar, modoCheck
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set shell = CreateObject("WScript.Shell")
 
 ' Pasta deste script (funciona em qualquer local, inclusive com espacos)
 pastaRaiz = fso.GetParentFolderName(WScript.ScriptFullName)
 scriptApp = pastaRaiz & "\app\Orchestrator.ahk"
+scriptAtualizar = pastaRaiz & "\app\atualizar.ahk"
 
 modoCheck = False
 If WScript.Arguments.Count > 0 Then
@@ -43,7 +45,17 @@ Sub Principal()
         If ahk = "" Then WScript.Quit 1
     End If
 
+    VerificarAtualizacao ahk
     AbrirOrchestrator ahk
+End Sub
+
+' Roda o atualizador e espera; qualquer falha dele nao impede abrir o app.
+Sub VerificarAtualizacao(ahk)
+    If Not fso.FileExists(scriptAtualizar) Then Exit Sub
+    On Error Resume Next
+    shell.Run """" & ahk & """ """ & scriptAtualizar & """", 1, True
+    Err.Clear
+    On Error GoTo 0
 End Sub
 
 ' Le o valor do registro; devolve "" se a chave nao existir

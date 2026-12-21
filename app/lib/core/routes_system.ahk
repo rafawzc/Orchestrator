@@ -33,7 +33,7 @@ class SystemRoutes {
         if (ctx.catalog.Warning != "")
             warning := warning != "" ? warning " " ctx.catalog.Warning : ctx.catalog.Warning
         now := Tempo.Epoch()
-        return Map("version", AppContext.Version, "started_at", Tempo.Iso(ctx.startedAt), "uptime_seconds", now - ctx.startedAt,
+        return Map("version", ctx.version != "" ? ctx.version : "dev", "started_at", Tempo.Iso(ctx.startedAt), "uptime_seconds", now - ctx.startedAt,
             "ahk_found", Jsn.Bool(ahk != ""), "ahk_name", ahkName, "ahk_version", A_AhkVersion,
             "ahk_installed", Jsn.Bool(SystemRoutes.AhkInstalled(ctx, ahk)), "webview2_version", ctx.webview2Version,
             "bots", ctx.catalog.List().Length, "running", ctx.runner.runs.Count,

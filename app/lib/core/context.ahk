@@ -10,14 +10,14 @@
 #Include "%A_LineFile%\..\applog.ahk"
 #Include "%A_LineFile%\..\uiprefs.ahk"
 #Include "%A_LineFile%\..\bot_config.ahk"
+#Include "%A_LineFile%\..\update.ahk"
 ; Tudo o que o roteador precisa, montado em um unico lugar.
 
 class AppContext {
-    static Version := "3.0.0"
-
     ; root: pasta do projeto. pub: objeto com Publish(kind, data) (a ponte com a interface).
     __New(root, pub := "", opts := "") {
         this.cfg := Config.Load(root)
+        this.version := Updater.LocalVersion(root)   ; "" = pasta de desenvolvimento (sem release)
         this.pub := IsObject(pub) ? pub : NullPublisher()
         this.startedAt := Tempo.Epoch()
         this.webview2Version := ""
