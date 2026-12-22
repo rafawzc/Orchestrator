@@ -295,9 +295,11 @@ O merge na `main` só acontece se os dois passarem. Os testes da interface são 
 
 ## Decisões técnicas
 
-A primeira versão deste projeto era um executável único em **Go**. Funcionava, mas os computadores de destino
-bloqueavam executáveis desconhecidos. Reescrevi o motor em AutoHotkey v2, que era permitido, mantendo as regras de
-negócio e o formato da API. A versão original está em [`_versao_go/`](_versao_go/README.md).
+A primeira versão deste projeto era um executável único em **Go**. Funcionava, mas o ambiente corporativo tinha
+limitações e bloqueios de segurança: executáveis desconhecidos não abriam e não havia Python nas máquinas.
+Por isso escolhi o **AutoHotkey v2**. Em vez de pedir uma exceção, adaptei a solução ao ambiente: reescrevi o motor na
+linguagem que os bots já usavam e mantive as regras de negócio e o formato da API.
+A versão original está em [`_versao_go/`](_versao_go/README.md).
 
 As escolhas principais estão registradas com contexto, alternativas e consequências:
 
