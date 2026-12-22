@@ -295,9 +295,14 @@ O merge na `main` só acontece se os dois passarem. Os testes da interface são 
 
 ## Decisões técnicas
 
-A primeira versão deste projeto era um executável único em **Go**. Funcionava, mas os computadores de destino
-bloqueavam executáveis desconhecidos. Reescrevi o motor em AutoHotkey v2, que era permitido, mantendo as regras de
-negócio e o formato da API. A versão original está em [`_versao_go/`](_versao_go/README.md).
+O projeto passou por três versões, e o ambiente corporativo pesou em cada mudança:
+
+1. **Python + AutoHotkey.** O orquestrador era em Python (FastAPI), com interface em React, e os bots em AutoHotkey.
+   Exigia Python e Node, que não existiam nas máquinas dos operadores.
+2. **Go.** Um executável único, sem nada para instalar. Funcionava, mas os bloqueios de segurança do ambiente não
+   deixavam abrir executáveis desconhecidos. O código está em [`_versao_go/`](_versao_go/README.md).
+3. **AutoHotkey v2 (atual).** Por causa dessas limitações, escolhi reescrever o motor na linguagem que os bots já
+   usavam, com a interface em WebView2. As regras de negócio e o formato da API foram mantidos.
 
 As escolhas principais estão registradas com contexto, alternativas e consequências:
 
@@ -321,7 +326,7 @@ bots/
   _sdk/                SDK para AutoHotkey (e Python, sem painel)
   _exemplos/           bots de exemplo
 config/                ajustes do aplicativo e cadeias
-_versao_go/            primeira versão, em Go
+_versao_go/            versão anterior, em Go
 ```
 
 ## Créditos
